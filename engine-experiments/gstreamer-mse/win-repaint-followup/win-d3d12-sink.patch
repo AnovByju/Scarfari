@@ -1,0 +1,264 @@
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
+index 8ba95db09..72f007c7a 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
+@@ -54,6 +54,13 @@
+ #include <gst/gl/gl.h>
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SKIA)
++#include <gst/app/gstappsink.h>
++#include <gst/app/gstappsrc.h>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
++#endif
++
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #include <skia/core/SkPixmap.h>
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -155,8 +162,140 @@ RefPtr<VideoFrame> VideoFrame::createFromPixelBuffer(Ref<PixelBuffer>&& pixelBuf
+     return VideoFrameGStreamer::createFromPixelBuffer(WTF::move(pixelBuffer), { }, 1, options, { });
+ }
+ 
++#if PLATFORM(WIN) && USE(SKIA)
++static bool isD3D12MemorySample(const GRefPtr<GstSample>& sample)
++{
++    if (!sample)
++        return false;
++    auto* caps = gst_sample_get_caps(sample.get());
++    if (!caps || !gst_caps_get_size(caps))
++        return false;
++    auto* features = gst_caps_get_features(caps, 0);
++    return features && gst_caps_features_contains(features, "memory:D3D12Memory");
++}
++
++// Persistent D3D12 GPU color-convert + download helper for Windows fallback
++// rendering. Only invoked when a frame is actually painted or sampled, so
++// dropped/superseded frames never pay GPU->CPU readback cost.
++class WindowsD3D12FrameDownloader {
++public:
++    GRefPtr<GstSample> convertToBGRx(const GRefPtr<GstSample>& sample)
++    {
++        auto* buffer = gst_sample_get_buffer(sample.get());
++        auto* caps = gst_sample_get_caps(sample.get());
++        if (!buffer || !caps || !gst_buffer_n_memory(buffer))
++            return nullptr;
++
++        Locker locker { m_lock };
++        if (!ensurePipeline(caps))
++            return nullptr;
++
++        if (gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get()) != GST_FLOW_OK) {
++            resetLocked();
++            return nullptr;
++        }
++
++        GRefPtr out = adoptGRef(gst_app_sink_try_pull_sample(GST_APP_SINK_CAST(m_sink.get()), 500 * GST_MSECOND));
++        if (!out) {
++            GST_WARNING("Scarfari D3D12 downloader timed out waiting for BGRx frame");
++            resetLocked();
++            return nullptr;
++        }
++
++        static std::once_flag logged;
++        std::call_once(logged, [&] {
++            auto* outBuffer = gst_sample_get_buffer(out.get());
++            auto count = outBuffer ? gst_buffer_n_memory(outBuffer) : 0;
++            auto* memory = count ? gst_buffer_peek_memory(outBuffer, 0) : nullptr;
++            GST_WARNING("Scarfari D3D12 GPU-convert sink active: blocks=%u allocator=%s sysmem=%d crop=%d",
++                count, memory && memory->allocator ? memory->allocator->mem_type : "unknown",
++                !!(memory && gst_memory_is_type(memory, GST_ALLOCATOR_SYSMEM)),
++                !!(outBuffer && gst_buffer_get_video_crop_meta(outBuffer)));
++        });
++        return out;
++    }
++
++private:
++    bool ensurePipeline(GstCaps* inputCaps)
++    {
++        if (m_pipeline && m_lastInputCaps && gst_caps_is_equal(m_lastInputCaps.get(), inputCaps))
++            return true;
++
++        resetLocked();
++        GRefPtr convert = makeGStreamerElement("d3d12convert"_s);
++        GRefPtr download = makeGStreamerElement("d3d12download"_s);
++        GRefPtr src = makeGStreamerElement("appsrc"_s);
++        GRefPtr sink = makeGStreamerElement("appsink"_s);
++        GRefPtr gpuFilter = makeGStreamerElement("capsfilter"_s);
++        GRefPtr cpuFilter = makeGStreamerElement("capsfilter"_s);
++        if (!convert || !download || !src || !sink || !gpuFilter || !cpuFilter)
++            return false;
++
++        GRefPtr gpuCaps = adoptGRef(gst_caps_from_string("video/x-raw(memory:D3D12Memory),format=BGRx"));
++        GRefPtr cpuCaps = adoptGRef(gst_caps_from_string("video/x-raw,format=BGRx"));
++        g_object_set(gpuFilter.get(), "caps", gpuCaps.get(), nullptr);
++        g_object_set(cpuFilter.get(), "caps", cpuCaps.get(), nullptr);
++        g_object_set(src.get(), "is-live", FALSE, "format", GST_FORMAT_TIME, "caps", inputCaps, nullptr);
++        g_object_set(sink.get(), "sync", FALSE, "max-buffers", 2, "enable-last-sample", FALSE, nullptr);
++
++        GRefPtr pipeline = adoptGRef(gst_pipeline_new("scarfari-d3d12-downloader"));
++        if (!pipeline)
++            return false;
++
++        gst_bin_add_many(GST_BIN_CAST(pipeline.get()),
++            GST_ELEMENT(gst_object_ref(src.get())), GST_ELEMENT(gst_object_ref(convert.get())), GST_ELEMENT(gst_object_ref(gpuFilter.get())),
++            GST_ELEMENT(gst_object_ref(download.get())), GST_ELEMENT(gst_object_ref(cpuFilter.get())), GST_ELEMENT(gst_object_ref(sink.get())), nullptr);
++        if (!gst_element_link_many(src.get(), convert.get(), gpuFilter.get(), download.get(), cpuFilter.get(), sink.get(), nullptr)) {
++            GST_WARNING("Scarfari D3D12 downloader failed to link elements");
++            return false;
++        }
++        if (gst_element_set_state(pipeline.get(), GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
++            gst_element_set_state(pipeline.get(), GST_STATE_NULL);
++            GST_WARNING("Scarfari D3D12 downloader failed to enter PLAYING");
++            return false;
++        }
++
++        m_pipeline = WTF::move(pipeline);
++        m_src = WTF::move(src);
++        m_sink = WTF::move(sink);
++        m_lastInputCaps = adoptGRef(gst_caps_copy(inputCaps));
++        return true;
++    }
++
++    void resetLocked()
++    {
++        if (m_pipeline)
++            gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
++        m_pipeline.clear();
++        m_src.clear();
++        m_sink.clear();
++        m_lastInputCaps.clear();
++    }
++
++    Lock m_lock;
++    GRefPtr<GstElement> m_pipeline;
++    GRefPtr<GstElement> m_src;
++    GRefPtr<GstElement> m_sink;
++    GRefPtr<GstCaps> m_lastInputCaps;
++};
++
++static GRefPtr<GstSample> convertD3D12SampleToBGRx(const GRefPtr<GstSample>& sample)
++{
++    static NeverDestroyed<WindowsD3D12FrameDownloader> downloader;
++    return downloader.get().convertToBGRx(sample);
++}
++#endif
++
+ static RefPtr<ImageGStreamer> convertSampleToImage(const GRefPtr<GstSample>& sample, const GstVideoInfo& videoInfo)
+ {
++#if PLATFORM(WIN) && USE(SKIA)
++    if (isD3D12MemorySample(sample)) {
++        auto downloaded = convertD3D12SampleToBGRx(sample);
++        if (!downloaded)
++            return nullptr;
++        return ImageGStreamer::create(WTF::move(downloaded));
++    }
++#endif
+     // These caps must match the internal format of a cairo surface with CAIRO_FORMAT_ARGB32,
+     // so we don't need to perform color conversions when painting the video frame.
+ #if G_BYTE_ORDER == G_LITTLE_ENDIAN
+@@ -922,7 +1061,68 @@ RefPtr<NativeImage> VideoFrame::copyNativeImage() const
+     ensureVideoFrameDebugCategoryInitialized();
+     GST_CAT_DEBUG(GST_CAT_PERFORMANCE, "Copying native image");
+     auto& gstFrame = downcast<VideoFrameGStreamer>(*this);
++#if PLATFORM(WIN) && USE(SKIA)
++    // The Windows sink already negotiates BGRx (or D3D12Memory when SCARFARI_WIN_D3D12_SINK=1).
++    static const bool directRGB = !g_strcmp0(g_getenv("SCARFARI_EXPERIMENT_WIN_DIRECT_RGB"), "1");
++    static const bool traceImage = !g_strcmp0(g_getenv("SCARFARI_TRACE_WIN_PAINT"), "1");
++    if (isD3D12MemorySample(gstFrame.sample())) {
++        auto beforeD3D12 = traceImage ? g_get_monotonic_time() : 0;
++        auto downloaded = convertD3D12SampleToBGRx(gstFrame.sample());
++        if (traceImage) {
++            static thread_local unsigned copies;
++            static thread_local gint64 elapsed;
++            elapsed += g_get_monotonic_time() - beforeD3D12;
++            if (++copies % 30 == 0)
++                GST_WARNING("Scarfari Win D3D12 convert+download: count=%u avg_us=%" G_GINT64_FORMAT, copies, elapsed / copies);
++        }
++        if (!downloaded)
++            return nullptr;
++        Ref raster = ImageGStreamer::create(WTF::move(downloaded));
++        if (!raster->image())
++            return nullptr;
++        return NativeImage::create(raster->image());
++    }
++    if (traceImage) {
++        static std::once_flag traced;
++        std::call_once(traced, [&] {
++            auto* buffer = gst_sample_get_buffer(gstFrame.sample().get());
++            auto count = buffer ? gst_buffer_n_memory(buffer) : 0;
++            auto* memory = count ? gst_buffer_peek_memory(buffer, 0) : nullptr;
++            GST_WARNING("Scarfari Win image input: direct=%d format=%s blocks=%u crop=%d allocator=%s sysmem=%d",
++                directRGB, gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&gstFrame.info())), count,
++                !!(buffer && gst_buffer_get_video_crop_meta(buffer)), memory && memory->allocator ? memory->allocator->mem_type : "unknown",
++                !!(memory && gst_memory_is_type(memory, GST_ALLOCATOR_SYSMEM)));
++        });
++    }
++    if (directRGB && GST_VIDEO_INFO_FORMAT(&gstFrame.info()) == GST_VIDEO_FORMAT_BGRx) {
++        auto* buffer = gst_sample_get_buffer(gstFrame.sample().get());
++        if (buffer && gst_buffer_n_memory(buffer) == 1 && !gst_buffer_get_video_crop_meta(buffer)
++            && (gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), GST_ALLOCATOR_SYSMEM)
++                || gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), "FastMalloc"))) {
++            Ref raster = ImageGStreamer::create(GRefPtr<GstSample>(gstFrame.sample()));
++            if (raster->image()) {
++                if (auto nativeImage = NativeImage::create(raster->image())) {
++                    static std::once_flag logged;
++                    std::call_once(logged, [] { GST_INFO("Scarfari Win direct BGRx raster active"); });
++                    return nativeImage;
++                }
++            }
++        }
++    }
++#endif
++#if PLATFORM(WIN) && USE(SKIA)
++    auto beforeImage = traceImage ? g_get_monotonic_time() : 0;
++#endif
+     auto image = convertSampleToImage(gstFrame.sample(), gstFrame.info());
++#if PLATFORM(WIN) && USE(SKIA)
++    if (traceImage) {
++        static thread_local unsigned copies;
++        static thread_local gint64 elapsed;
++        elapsed += g_get_monotonic_time() - beforeImage;
++        if (++copies % 30 == 0)
++            GST_INFO("Scarfari Win conversion and raster: count=%u total_us=%" G_GINT64_FORMAT, copies, elapsed);
++    }
++#endif
+     if (!image)
+         return nullptr;
+     return NativeImage::create(image->image());
+diff --git a/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
+index 07238927b..3dace4f79 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
+@@ -239,6 +239,11 @@ static gboolean webkitVideoSinkProposeAllocation(GstBaseSink* baseSink, GstQuery
+ 
+     gst_query_add_allocation_meta(query, GST_VIDEO_META_API_TYPE, nullptr);
+     gst_query_add_allocation_meta(query, GST_VIDEO_CROP_META_API_TYPE, nullptr);
++#if PLATFORM(WIN)
++    auto* features = gst_caps_get_features(caps, 0);
++    if (features && gst_caps_features_contains(features, "memory:D3D12Memory"))
++        return TRUE;
++#endif
+     gst_query_add_allocation_meta(query, GST_VIDEO_GL_TEXTURE_UPLOAD_META_API_TYPE, nullptr);
+     return TRUE;
+ }
+@@ -264,6 +269,19 @@ static void webkit_video_sink_class_init(WebKitVideoSinkClass* klass)
+     GstBaseSinkClass* baseSinkClass = GST_BASE_SINK_CLASS(klass);
+     GstElementClass* elementClass = GST_ELEMENT_CLASS(klass);
+ 
++#if PLATFORM(WIN)
++    static const bool enableD3D12Sink = [] {
++        if (g_strcmp0(g_getenv("SCARFARI_WIN_D3D12_SINK"), "1"))
++            return false;
++        GRefPtr convert = adoptGRef(gst_element_factory_find("d3d12convert"));
++        GRefPtr download = adoptGRef(gst_element_factory_find("d3d12download"));
++        return !!convert && !!download;
++    }();
++    if (enableD3D12Sink) {
++        GRefPtr d3d12Caps = adoptGRef(gst_caps_from_string("video/x-raw(memory:D3D12Memory), format=(string){ NV12, P010_10LE, BGRx, BGRA }; " WEBKIT_VIDEO_SINK_PAD_CAPS));
++        gst_element_class_add_pad_template(elementClass, gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS, d3d12Caps.get()));
++    } else
++#endif
+     gst_element_class_add_pad_template(elementClass, gst_static_pad_template_get(&s_videoSinkTemplate));
+     gst_element_class_set_metadata(elementClass, "WebKit video sink", "Sink/Video", "Sends video data from a GStreamer pipeline to WebKit", "Igalia, Alp Toker <alp@atoker.com>");
+ 

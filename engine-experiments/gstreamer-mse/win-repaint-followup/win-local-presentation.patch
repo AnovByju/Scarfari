@@ -1,0 +1,158 @@
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -42,6 +42,9 @@
+ #include "WebPreferencesKeys.h"
+ #include "WebProcess.h"
+ #include <WebCore/ImageBuffer.h>
++#if PLATFORM(WIN) && USE(SKIA)
++#include <WebCore/GraphicsContextStateSaver.h>
++#endif
+ #include <WebCore/LocalFrame.h>
+ #include <WebCore/LocalFrameView.h>
+ #include <WebCore/Page.h>
+@@ -57,6 +60,9 @@
+     , m_remoteWCLayerTreeHostProxy(makeUniqueWithoutRefCountedCheck<RemoteWCLayerTreeHostProxy>(webPage, parameters.usesOffscreenRendering))
+     , m_layerFactory(*this)
+     , m_updateRenderingTimer(*this, &DrawingAreaWC::updateRendering)
++#if PLATFORM(WIN) && USE(SKIA)
++    , m_surfaceExpiry(*this, &DrawingAreaWC::releaseLocalSurface)
++#endif
+     , m_commitQueue(WorkQueue::create("DrawingAreaWC CommitQueue"_s))
+ {
+ }
+@@ -334,6 +340,13 @@
+     return wastedSpace <= wastedSpaceThreshold;
+ }
+ 
++#if PLATFORM(WIN) && USE(SKIA)
++void DrawingAreaWC::releaseLocalSurface()
++{
++    m_localSurface = nullptr;
++}
++#endif
++
+ void DrawingAreaWC::sendUpdateNonAC()
+ {
+     if (m_dirtyRegion.isEmpty()) {
+@@ -345,7 +358,28 @@
+     ASSERT(webPage->bounds().contains(bounds));
+     IntSize bitmapSize = bounds.size();
+     float deviceScaleFactor = webPage->corePage()->deviceScaleFactor();
+-    auto image = createImageBuffer(bitmapSize, deviceScaleFactor);
++    RefPtr<ImageBuffer> image;
++#if PLATFORM(WIN) && USE(SKIA)
++    // Non-AC updates have exactly one in-flight bitmap. The UI process
++    // copies its pixels into BackingStoreSkia before DisplayDidRefresh
++    // releases m_waitDidUpdate. Never overwrite a mapping before this ACK.
++    static const bool direct = [] {
++        wchar_t value[2] { };
++        return ::GetEnvironmentVariableW(L"SCARFARI_WIN_LOCAL_PRESENT", value, 2) == 1 && value[0] == L'1';
++    }();
++    bool useLocal = direct && !WebProcess::singleton().shouldUseRemoteRenderingFor(RenderingPurpose::DOM);
++    if (useLocal && m_localSize == bitmapSize && m_localScale == deviceScaleFactor)
++        image = std::exchange(m_localSurface, nullptr);
++    else
++        releaseLocalSurface();
++    bool reused = !!image;
++#endif
++    if (!image)
++        image = createImageBuffer(bitmapSize, deviceScaleFactor);
++    if (!image) {
++        displayDidRefresh();
++        return;
++    }
+     auto rects = m_dirtyRegion.rects();
+     if (shouldPaintBoundsRect(bounds, rects)) {
+         rects.clear();
+@@ -364,6 +398,34 @@
+     m_scrollOffset = { };
+ 
+     auto& graphicsContext = image->context();
++#if PLATFORM(WIN) && USE(SKIA)
++    if (useLocal) {
++        // This backend is a synchronous CPU raster. A remote GPU fence and
++        // two thread hops only delay the handoff of these already local bytes.
++        {
++            GraphicsContextStateSaver saver(graphicsContext);
++            if (reused)
++                graphicsContext.clearRect(FloatRect { { }, FloatSize(bitmapSize) });
++            graphicsContext.translate(-bounds.x(), -bounds.y());
++            for (const auto& rect : rects)
++                webPage->drawRect(graphicsContext, rect);
++        }
++        image->flushDrawingContext();
++        auto* sharing = image->toBackendSharing();
++        if (is<ImageBufferBackendHandleSharing>(sharing)) {
++            if (auto handle = downcast<ImageBufferBackendHandleSharing>(*sharing).createBackendHandle())
++                updateInfo.bitmapHandle = std::get<ShareableBitmap::Handle>(WTF::move(*handle));
++        }
++        if (updateInfo.bitmapHandle && static_cast<double>(bitmapSize.width()) * bitmapSize.height() * deviceScaleFactor * deviceScaleFactor <= 2500000) {
++            m_localSize = bitmapSize;
++            m_localScale = deviceScaleFactor;
++            m_localSurface = WTF::move(image);
++            m_surfaceExpiry.startOneShot(500_ms);
++        }
++        send(Messages::DrawingAreaProxy::Update(m_backingStoreStateID, WTF::move(updateInfo)));
++        return;
++    }
++#endif
+     graphicsContext.translate(-bounds.x(), -bounds.y());
+     for (const auto& rect : rects)
+         webPage->drawRect(graphicsContext, rect);
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -96,6 +96,13 @@
+     WCLayerFactory m_layerFactory;
+     DoublyLinkedList<GraphicsLayerWC> m_liveGraphicsLayers;
+     WebCore::Timer m_updateRenderingTimer;
++#if PLATFORM(WIN) && USE(SKIA)
++    void releaseLocalSurface();
++    WebCore::Timer m_surfaceExpiry;
++    RefPtr<WebCore::ImageBuffer> m_localSurface;
++    WebCore::IntSize m_localSize;
++    float m_localScale { 0 };
++#endif
+     bool m_isRenderingSuspended { false };
+     bool m_hasDeferredRenderingUpdate { false };
+     bool m_inUpdateRendering { false };
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4728,6 +4728,22 @@
+         return;
+     }
+ 
++#if PLATFORM(WIN)
++    // QA only. Compare this exact paint's segment-adjusted PTS with the
++    // audio sink's stream position. No URL, decoded data or audio is logged.
++    static const bool sampleClocks = !g_strcmp0(g_getenv("SCARFARI_QA_AV_CLOCK"), "1");
++    if (sampleClocks && m_audioSink && !m_isSeeking && !m_isPaused && m_playbackRate == 1) {
++        auto* segment = gst_sample_get_segment(sample.get());
++        auto* buffer = gst_sample_get_buffer(sample.get());
++        if (segment && segment->format == GST_FORMAT_TIME && GST_BUFFER_PTS_IS_VALID(buffer)) {
++            auto pts = gst_segment_to_stream_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
++            gint64 audio = -1;
++            if (GST_CLOCK_TIME_IS_VALID(pts) && gst_element_query_position(m_audioSink.get(), GST_FORMAT_TIME, &audio) && audio >= 0)
++                GST_WARNING("ScarfariClock at=%" G_GINT64_FORMAT " video=%" G_GUINT64_FORMAT " audio=%" G_GINT64_FORMAT " height=%d",
++                    g_get_monotonic_time(), pts / GST_USECOND, audio / static_cast<gint64>(GST_USECOND), static_cast<int>(presentationSize->height()));
++        }
++    }
++#endif
+     Ref frame = VideoFrameGStreamer::create(WTF::move(sample), { IntSize(*presentationSize), WTF::move(videoInfo) });
+ #if PLATFORM(WIN)
+     trace(32, "submitting frame to graphics context");
+@@ -4933,6 +4949,15 @@
+ 
+         if (gstObjectHasProperty(sink.get(), "max-lateness"_s)) {
+             uint64_t maxLateness = 100 * GST_MSECOND;
++#if PLATFORM(WIN)
++            // Leave the pipeline on its shared clock. Budget time for raster
++            // and window presentation, and discard obsolete video after a stall.
++            static const bool paceVideo = !g_strcmp0(g_getenv("SCARFARI_WIN_AV_PACING"), "1");
++            if (paceVideo && GST_IS_BASE_SINK(sink.get())) {
++                maxLateness = 25 * GST_MSECOND;
++                gst_base_sink_set_render_delay(GST_BASE_SINK(sink.get()), 8 * GST_MSECOND);
++            }
++#endif
+             g_object_set(sink.get(), "max-lateness", maxLateness, nullptr);
+         } else {
+             GST_WARNING_OBJECT(pipeline(), "video sink does not have max-lateness property. This could result in A/V "

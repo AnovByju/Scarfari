@@ -1,0 +1,36 @@
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp
+index be32647..37dce0c 100644
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp
+@@ -27,7 +27,8 @@
+ #include "WKWebsiteDataStoreConfigurationRef.h"
+ 
+ #include "WKAPICast.h"
+-#include "WebsiteDataStoreConfiguration.h"
++#include "WebsiteDataStoreConfiguration.h"
++#include <wtf/FileSystem.h>
+ 
+ WKTypeID WKWebsiteDataStoreConfigurationGetTypeID()
+ {
+@@ -44,6 +45,21 @@ WKWebsiteDataStoreConfigurationRef WKWebsiteDataStoreConfigurationCreate()
+     return toAPILeakingRef(WTF::move(configuration));
+ }
+ 
++#if PLATFORM(WIN)
++extern "C" __declspec(dllexport) WKWebsiteDataStoreConfigurationRef WKWinScarfariProfileConfigurationCreate(WKStringRef dataDirectoryRef, WKStringRef cacheDirectoryRef)
++{
++    if (!dataDirectoryRef || !cacheDirectoryRef)
++        return nullptr;
++    auto dataDirectory = protect(WebKit::toImpl(dataDirectoryRef))->string();
++    auto cacheDirectory = protect(WebKit::toImpl(cacheDirectoryRef))->string();
++    if (dataDirectory.isEmpty() || cacheDirectory.isEmpty())
++        return nullptr;
++    auto configuration = WebKit::WebsiteDataStoreConfiguration::createWithBaseDirectories(cacheDirectory, dataDirectory);
++    configuration->setCookieStorageFile(FileSystem::pathByAppendingComponent(dataDirectory, "Cookies.db"_s));
++    return toAPILeakingRef(WTF::move(configuration));
++}
++#endif
++
+ WKStringRef WKWebsiteDataStoreConfigurationCopyNetworkCacheDirectory(WKWebsiteDataStoreConfigurationRef configuration)
+ {
+     return WebKit::toCopiedAPI(WebKit::toImpl(configuration)->networkCacheDirectory());

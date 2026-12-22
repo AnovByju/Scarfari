@@ -1,0 +1,71 @@
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -205,6 +205,17 @@
+     }
+ 
+     ensureGStreamerInitialized();
++#if PLATFORM(WIN) && USE(MEDIA_FOUNDATION)
++    // Progressive playback uses Media Foundation on this port. The MSE-only
++    // registration skips the base factory that normally initializes this category.
++    if (!g_strcmp0(g_getenv("SCARFARI_TRACE_WIN_PAINT"), "1")) {
++        static std::once_flag onceFlag;
++        std::call_once(onceFlag, [] {
++            GST_DEBUG_CATEGORY_INIT(webkit_media_player_debug, "webkitmediaplayer", 0, "WebKit media player");
++            GST_WARNING("Scarfari Win paint trace: MSE base category ready");
++        });
++    }
++#endif
+     m_audioSink = createAudioSink();
+ }
+ 
+@@ -4451,6 +4462,10 @@
+ 
+     if (shouldTriggerResize) {
+         GST_DEBUG_OBJECT(pipeline(), "First sample reached the sink, triggering video dimensions update");
++#if PLATFORM(WIN)
++        if (!g_strcmp0(g_getenv("SCARFARI_TRACE_WIN_PAINT"), "1"))
++            GST_WARNING("Scarfari Win paint trace: first sink sample, accelerated=%d", m_canRenderingBeAccelerated);
++#endif
+         GRefPtr<GstCaps> caps;
+         {
+             Locker sampleLocker { m_sampleMutex };
+@@ -4649,6 +4664,8 @@
+         }
+     };
+     trace(1, "entered paint");
++    trace(m_pageIsVisible ? 64 : 128, m_pageIsVisible ? "visible" : "invisible");
++    trace(isSuspended() ? 256 : 512, isSuspended() ? "suspended" : "not suspended");
+ #endif
+     if (context.paintingDisabled()) {
+ #if PLATFORM(WIN)
+@@ -4698,7 +4715,29 @@
+ 
+     Ref frame = VideoFrameGStreamer::create(WTF::move(sample), { IntSize(*presentationSize), WTF::move(videoInfo) });
+ #if PLATFORM(WIN)
+-    trace(32, "submitting frame to graphics context");
++    trace(32, "submitting frame to graphics context");
++#if USE(SKIA) && ENABLE(GPU_PROCESS)
++    if (!context.renderingMethod()) {
++        // The remote video-frame message is Cocoa-only. The base implementation
++        // converts to a native image, then dispatches drawNativeImage virtually.
++        static const bool nativeImage = !g_strcmp0(g_getenv("SCARFARI_EXPERIMENT_WIN_NATIVE_IMAGE"), "1");
++        trace(1024, nativeImage ? "remote native image fallback" : "remote video frame dispatch");
++        if (nativeImage) {
++            static const bool traceTiming = !g_strcmp0(g_getenv("SCARFARI_TRACE_WIN_PAINT"), "1");
++            auto beforeDraw = traceTiming ? g_get_monotonic_time() : 0;
++            context.GraphicsContext::drawVideoFrame(frame, rect, ShouldDiscardAlpha::No, { m_videoSourceOrientation });
++            if (traceTiming) {
++                static unsigned draws;
++                static gint64 elapsed;
++                elapsed += g_get_monotonic_time() - beforeDraw;
++                if (++draws % 30 == 0)
++                    GST_INFO("Scarfari Win remote draw: count=%u total_us=%" G_GINT64_FORMAT, draws, elapsed);
++            }
++            return;
++        }
++    } else
++        trace(2048, "local graphics context");
++#endif
+ #endif
+     context.drawVideoFrame(frame, rect, ShouldDiscardAlpha::No, { m_videoSourceOrientation });
+ }

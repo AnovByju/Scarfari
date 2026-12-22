@@ -1,0 +1,47 @@
+diff --git a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp b/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp
+index 45ad115..dff9664 100644
+--- a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp
++++ b/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.cpp
+@@ -209,6 +209,11 @@ void MediaPlayerPrivateMediaFoundation::getSupportedTypes(HashSet<String>& types
+ 
+ MediaPlayer::SupportsType MediaPlayerPrivateMediaFoundation::supportsType(const MediaEngineSupportParameters& parameters)
+ {
++#if ENABLE(MEDIA_SOURCE)
++    // Keep progressive URLs on Media Foundation, but never advertise SourceBuffer playback here.
++    if (parameters.platformType == PlatformMediaDecodingType::MediaSource)
++        return MediaPlayer::SupportsType::IsNotSupported;
++#endif
+     if (!parameters.type)
+         return MediaPlayer::SupportsType::IsNotSupported;
+ 
+@@ -218,6 +223,16 @@ MediaPlayer::SupportsType MediaPlayerPrivateMediaFoundation::supportsType(const
+     return MediaPlayer::SupportsType::IsNotSupported;
+ }
+ 
++#if ENABLE(MEDIA_SOURCE)
++void MediaPlayerPrivateMediaFoundation::load(const URL&, const LoadOptions&, MediaSourcePrivateClient&)
++{
++    // An explicitly forced MSE load must fail, not open a progressive or blob URL.
++    m_networkState = MediaPlayer::NetworkState::FormatError;
++    if (auto player = m_player.get())
++        player->networkStateChanged();
++}
++#endif
++
+ void MediaPlayerPrivateMediaFoundation::load(const String& url)
+ {
+     auto player = m_player.get();
+diff --git a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.h b/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.h
+index 4d27cc9..81d80e8 100644
+--- a/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.h
++++ b/Source/WebCore/platform/graphics/win/MediaPlayerPrivateMediaFoundation.h
+@@ -71,6 +71,9 @@ public:
+     static bool isAvailable();
+ 
+     void load(const String& url) final;
++#if ENABLE(MEDIA_SOURCE)
++    void load(const URL&, const LoadOptions&, MediaSourcePrivateClient&) final;
++#endif
+     void cancelLoad() final;
+ 
+     void play() final;

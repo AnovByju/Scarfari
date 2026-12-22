@@ -1,0 +1,154 @@
+--- a/Source/WebKit/UIProcess/BackingStore.h
++++ b/Source/WebKit/UIProcess/BackingStore.h
+@@ -68,6 +68,9 @@
+ 
+     void paint(PlatformPaintContextPtr, const WebCore::IntRect&);
+     void incorporateUpdate(UpdateInfo&&);
++#if PLATFORM(WIN) && USE(SKIA)
++    bool peekPixels(SkPixmap& pixels) const { return m_surface && m_surface->peekPixels(&pixels); }
++#endif
+ 
+ private:
+     void scroll(const WebCore::IntRect&, const WebCore::IntSize&);
+--- a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
++++ b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
+@@ -49,6 +49,12 @@
+     void deref() const final { RefCounted::deref(); }
+ 
+     void paint(PlatformPaintContextPtr, const WebCore::IntRect&, WebCore::Region& unpaintedRegion);
++#if PLATFORM(WIN) && USE(SKIA)
++    bool peekBackingPixels(SkPixmap& pixels, float scale) const
++    {
++        return m_backingStore && m_backingStore->deviceScaleFactor() == scale && m_backingStore->peekPixels(pixels);
++    }
++#endif
+ 
+ private:
+     DrawingAreaProxyWC(WebPageProxy&, WebProcessProxy&);
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -218,6 +218,24 @@
+     }
+     if (m_updateRenderingTimer.isActive())
+         return;
++#if PLATFORM(WIN) && USE(SKIA)
++    // Queue one task and keep the normal DisplayDidRefresh backpressure.
++    static const bool queueTask = [] {
++        wchar_t value[2] { };
++        return ::GetEnvironmentVariableW(L"SCARFARI_WIN_RENDER_TASK", value, 2) == 1 && value[0] == L'1';
++    }();
++    if (queueTask) {
++        if (std::exchange(m_renderTaskQueued, true))
++            return;
++        RunLoop::mainSingleton().dispatch([this, weakThis = WeakPtr(*this)] {
++            if (!weakThis)
++                return;
++            m_renderTaskQueued = false;
++            updateRendering();
++        });
++        return;
++    }
++#endif
+     m_updateRenderingTimer.startOneShot(0_s);
+ }
+ 
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -99,6 +99,7 @@
+ #if PLATFORM(WIN) && USE(SKIA)
+     void releaseLocalSurface();
+     WebCore::Timer m_surfaceExpiry;
++    bool m_renderTaskQueued { false };
+     RefPtr<WebCore::ImageBuffer> m_localSurface;
+     WebCore::IntSize m_localSize;
+     float m_localScale { 0 };
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4515,6 +4515,18 @@
+         // active timer: a steady stream could otherwise starve its callback.
+         static const bool coalesce = !g_strcmp0(g_getenv("SCARFARI_WIN_COALESCE_REPAINT"), "1");
+         if (coalesce) {
++            // Windows checks timers after draining queued messages. Post
++            // one task to avoid starving a repaint while the page loads.
++            static const bool dispatchFrame = !g_strcmp0(g_getenv("SCARFARI_WIN_FRAME_TASK"), "1");
++            if (dispatchFrame) {
++                m_notifier->notify(MainThreadNotification::VideoRepaint, [weakThis = ThreadSafeWeakPtr { *this }] {
++                    if (auto self = weakThis.get()) {
++                        if (RefPtr player = self->m_player.get())
++                            player->repaint();
++                    }
++                });
++                return;
++            }
+             if (!m_drawTimer.isActive())
+                 m_drawTimer.startOneShot(0_s);
+             return;
+@@ -4543,6 +4555,10 @@
+     if (m_isUsingFallbackVideoSink) {
+         Locker locker { m_drawLock };
+         m_drawTimer.stop();
++#if PLATFORM(WIN)
++        if (m_notifier->isValid())
++            m_notifier->cancelPendingNotifications(MainThreadNotification::VideoRepaint);
++#endif
+         m_isBeingDestroyed = destroying;
+         m_drawCondition.notifyOne();
+     }
+@@ -4785,7 +4801,14 @@
+         trace(2048, "local graphics context");
+ #endif
+ #endif
++#if PLATFORM(WIN)
++    auto startDraw = sampleClocks ? g_get_monotonic_time() : 0;
++#endif
+     context.drawVideoFrame(frame, rect, ShouldDiscardAlpha::No, { m_videoSourceOrientation });
++#if PLATFORM(WIN)
++    if (sampleClocks)
++        GST_WARNING("ScarfariDraw us=%" G_GINT64_FORMAT " width=%d", g_get_monotonic_time() - startDraw, static_cast<int>(rect.width()));
++#endif
+ }
+ 
+ ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
+@@ -275,6 +275,9 @@
+         VolumeChanged = 1 << 3,
+         MuteChanged = 1 << 4,
+         TextChanged = 1 << 5,
++#if PLATFORM(WIN)
++        VideoRepaint = 1 << 6,
++#endif
+         StreamCollectionChanged = 1 << 7
+     };
+ 
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -509,6 +509,28 @@
+ #elif USE(SKIA)
+             WebCore::IntRect scaledRect = dirtyRect;
+             scaledRect.scale(intrinsicDeviceScaleFactor);
++#if USE(GRAPHICS_LAYER_WC)
++            // BackingStoreSkia is already a CPU raster in window pixels.
++            // Borrow its rows only during this synchronous GDI call. Never
++            // retain a pointer across a resize or a backing-store update.
++            static const bool direct = [] {
++                wchar_t value[2] { };
++                return ::GetEnvironmentVariableW(L"SCARFARI_WIN_DIRECT_BLIT", value, 2) == 1 && value[0] == L'1';
++            }();
++            if (direct && !scaledRect.isEmpty() && scaledRect.x() >= 0 && scaledRect.y() >= 0) {
++                SkPixmap pixels;
++                if (drawingArea->peekBackingPixels(pixels, intrinsicDeviceScaleFactor)
++                    && pixels.colorType() == kBGRA_8888_SkColorType
++                    && pixels.rowBytes() == pixels.info().minRowBytes()
++                    && scaledRect.maxX() <= pixels.width() && scaledRect.maxY() <= pixels.height()) {
++                    auto bitmapInfo = WebCore::BitmapInfo::createBottomUp({ pixels.width(), scaledRect.height() });
++                    auto lines = ::SetDIBitsToDevice(hdc, scaledRect.x(), scaledRect.y(), scaledRect.width(), scaledRect.height(),
++                        scaledRect.x(), 0, 0, scaledRect.height(), pixels.addr(0, scaledRect.y()), &bitmapInfo, DIB_RGB_COLORS);
++                    if (lines == scaledRect.height())
++                        return;
++                }
++            }
++#endif
+             auto info = SkImageInfo::MakeN32Premul(scaledRect.width(), scaledRect.height(), SkColorSpace::MakeSRGB());
+             auto surface = SkSurfaces::Raster(info);
+             auto canvas = surface->getCanvas();

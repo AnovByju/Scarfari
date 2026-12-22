@@ -1,0 +1,16 @@
+diff --git a/Source/WebCore/platform/graphics/MediaPlayer.cpp b/Source/WebCore/platform/graphics/MediaPlayer.cpp
+index 5309c5f..3a731a8 100644
+--- a/Source/WebCore/platform/graphics/MediaPlayer.cpp
++++ b/Source/WebCore/platform/graphics/MediaPlayer.cpp
+@@ -343,7 +343,11 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
+ 
+ #if USE(GSTREAMER)
+     if (DeprecatedGlobalSettings::isGStreamerEnabled()) {
++// When both are enabled on Windows, leave progressive playback on Media Foundation.
++// GStreamer still provides the separate MediaSource engine below.
++#if !(PLATFORM(WIN) && USE(MEDIA_FOUNDATION))
+         MediaPlayerPrivateGStreamer::registerMediaEngine(addMediaEngine);
++#endif
+ #if ENABLE(MEDIA_SOURCE)
+         MediaPlayerPrivateGStreamerMSE::registerMediaEngine(addMediaEngine);
+ #endif

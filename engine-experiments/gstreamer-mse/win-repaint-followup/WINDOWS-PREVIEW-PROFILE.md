@@ -1,0 +1,7 @@
+# Persistent local website profile for the Windows preview
+
+Apply win-local-preview-profile.patch to the pinned native WebKit worktree and build the matched WebKit2 library and helper executables. The Windows GStreamer/fullscreen runtime can be built with the profile patch and fullscreen embedder patch together.
+
+Only verified isolated previews opt into the profile. The launcher sees the preview-profile.txt smoke result before setting SCARFARI_PREVIEW_KEEP_SIGNIN. Normal installed or automated builds retain their previous behavior. The preview owns a stable user-local data and cache root created through a Win-only engine API, without reading, copying or logging another browser profile. Global platform-default WebKit directories are not used by this profile. A file lock prevents two preview processes from opening the same profile while an update is switching versions. Private tabs have separate, nonpersistent data stores.
+
+The loopback QA sets a synthetic HttpOnly cookie and localStorage entry, closes the process, launches the same browser from a different build directory, checks both values, and confirms that a private tab cannot see either. This verifies browser storage, not any specific identity provider's login policy or cookie lifetime.

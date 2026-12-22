@@ -1,0 +1,116 @@
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.cpp b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+index 0ec4f66..031b523 100644
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -25,7 +25,9 @@
+  */
+ 
+ #include "config.h"
+-#include "PageClientImpl.h"
++#include "PageClientImpl.h"
++#include <wtf/HashMap.h>
++#include <wtf/NeverDestroyed.h>
+ 
+ #include "APIOpenPanelParameters.h"
+ #include "DrawingAreaProxyCoordinatedGraphics.h"
+@@ -104,9 +106,15 @@ bool PageClientImpl::isViewInWindow()
+     return m_view.isInWindow();
+ }
+ 
++#if ENABLE(FULLSCREEN_API)
++static void leaveScarfariFullscreen(HWND);
++#endif
++
+ void PageClientImpl::PageClientImpl::processDidExit()
+ {
+-    notImplemented();
++#if ENABLE(FULLSCREEN_API)
++    leaveScarfariFullscreen(m_view.window());
++#endif
+ }
+ 
+ void PageClientImpl::didRelaunchProcess()
+@@ -297,6 +305,40 @@ void PageClientImpl::didCommitLoadForMainFrame(const String& /* mimeType */, boo
+ }
+ 
+ #if ENABLE(FULLSCREEN_API)
++// Win-only Scarfari embedder extension. Core permission and activation checks remain in WebKit.
++// This setter and all native fullscreen callbacks run on the owner HWND UI thread.
++using ScarfariFullscreenCallback = bool (__cdecl*)(BOOL, void*);
++struct ScarfariFullscreenClient {
++    ScarfariFullscreenCallback callback { nullptr };
++    void* context { nullptr };
++    bool entered { false };
++};
++static auto& scarfariFullscreenClients()
++{
++    static NeverDestroyed<HashMap<HWND, ScarfariFullscreenClient>> clients;
++    return clients.get();
++}
++extern "C" __declspec(dllexport) void WKWinViewSetScarfariFullscreenClient(HWND hwnd, ScarfariFullscreenCallback callback, void* context)
++{
++    if (!hwnd || ::GetWindowThreadProcessId(hwnd, nullptr) != ::GetCurrentThreadId())
++        return;
++    auto& clients = scarfariFullscreenClients();
++    if (callback)
++        clients.set(hwnd, ScarfariFullscreenClient { callback, context, false });
++    else
++        clients.remove(hwnd);
++}
++static void leaveScarfariFullscreen(HWND hwnd)
++{
++    auto& clients = scarfariFullscreenClients();
++    auto it = clients.find(hwnd);
++    if (it == clients.end() || !it->value.entered)
++        return;
++    auto client = it->value;
++    it->value.entered = false;
++    client.callback(FALSE, client.context);
++}
++
+ WebFullScreenManagerProxyClient& PageClientImpl::fullScreenManagerProxyClient()
+ {
+     return *this;
+@@ -308,24 +350,36 @@ void PageClientImpl::setFullScreenClientForTesting(std::unique_ptr<WebFullScreen
+ 
+ void PageClientImpl::closeFullScreenManager()
+ {
+-    notImplemented();
++    leaveScarfariFullscreen(m_view.window());
+ }
+ 
+ bool PageClientImpl::isFullScreen()
+ {
+-    notImplemented();
+-    return false;
++    auto& clients = scarfariFullscreenClients();
++    auto it = clients.find(m_view.window());
++    return it != clients.end() && it->value.entered;
+ }
+ 
+ void PageClientImpl::enterFullScreen(FloatSize, CompletionHandler<void(bool)>&& completionHandler)
+ {
+-    notImplemented();
+-    completionHandler(false);
++    auto hwnd = m_view.window();
++    auto& clients = scarfariFullscreenClients();
++    auto it = clients.find(hwnd);
++    if (it == clients.end() || !::IsWindowVisible(hwnd))
++        return completionHandler(false);
++    auto client = it->value;
++    if (!client.callback(TRUE, client.context))
++        return completionHandler(false);
++    it = clients.find(hwnd);
++    if (it == clients.end() || it->value.callback != client.callback || it->value.context != client.context)
++        return completionHandler(false);
++    it->value.entered = true;
++    completionHandler(true);
+ }
+ 
+ void PageClientImpl::exitFullScreen(CompletionHandler<void()>&& completionHandler)
+ {
+-    notImplemented();
++    leaveScarfariFullscreen(m_view.window());
+     completionHandler();
+ }
+ 

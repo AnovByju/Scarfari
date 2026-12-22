@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+<defs><linearGradient id="g-page-zoom" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb03a"/><stop offset="1" stop-color="#e85d04"/></linearGradient></defs>
+<rect width="96" height="96" rx="23" fill="url(#g-page-zoom)"/>
+<rect x="1" y="1" width="94" height="94" rx="22" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="2"/>
+<path transform="translate(18 18) scale(2.5)" fill="#fff" fill-rule="evenodd" d="M10.5 3a7.5 7.5 0 0 1 6 12l4.3 4.3-1.8 1.8-4.3-4.3a7.5 7.5 0 1 1-4.2-13.8zM9.5 7v2.5H7v2h2.500V14h2v-2.500H14v-2h-2.500V7z"/>
+</svg>

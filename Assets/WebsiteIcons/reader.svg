@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+<defs><linearGradient id="g-reader" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#0a6cf0"/></linearGradient></defs>
+<rect width="96" height="96" rx="23" fill="url(#g-reader)"/>
+<rect x="1" y="1" width="94" height="94" rx="22" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="2"/>
+<path transform="translate(18 18) scale(2.5)" fill="#fff" fill-rule="evenodd" d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 7v1.8h8V7zM8 11v1.8h8V11zM8 15v1.8h5V15z"/>
+</svg>

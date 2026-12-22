@@ -1,0 +1,55 @@
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoFrameGStreamer.cpp
+@@ -922,7 +922,52 @@
+     ensureVideoFrameDebugCategoryInitialized();
+     GST_CAT_DEBUG(GST_CAT_PERFORMANCE, "Copying native image");
+     auto& gstFrame = downcast<VideoFrameGStreamer>(*this);
++#if PLATFORM(WIN) && USE(SKIA)
++    // The Windows sink already negotiates BGRx. Preserve its stride and
++    // colorimetry instead of constructing an equivalent converter pipeline.
++    static const bool directRGB = !g_strcmp0(g_getenv("SCARFARI_EXPERIMENT_WIN_DIRECT_RGB"), "1");
++    static const bool traceImage = !g_strcmp0(g_getenv("SCARFARI_TRACE_WIN_PAINT"), "1");
++    if (traceImage) {
++        static std::once_flag traced;
++        std::call_once(traced, [&] {
++            auto* buffer = gst_sample_get_buffer(gstFrame.sample().get());
++            auto count = buffer ? gst_buffer_n_memory(buffer) : 0;
++            auto* memory = count ? gst_buffer_peek_memory(buffer, 0) : nullptr;
++            GST_WARNING("Scarfari Win image input: direct=%d format=%s blocks=%u crop=%d allocator=%s sysmem=%d",
++                directRGB, gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&gstFrame.info())), count,
++                !!(buffer && gst_buffer_get_video_crop_meta(buffer)), memory && memory->allocator ? memory->allocator->mem_type : "unknown",
++                !!(memory && gst_memory_is_type(memory, GST_ALLOCATOR_SYSMEM)));
++        });
++    }
++    if (directRGB && GST_VIDEO_INFO_FORMAT(&gstFrame.info()) == GST_VIDEO_FORMAT_BGRx) {
++        auto* buffer = gst_sample_get_buffer(gstFrame.sample().get());
++        if (buffer && gst_buffer_n_memory(buffer) == 1 && !gst_buffer_get_video_crop_meta(buffer)
++            && (gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), GST_ALLOCATOR_SYSMEM)
++                || gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), "FastMalloc"))) {
++            Ref raster = ImageGStreamer::create(GRefPtr<GstSample>(gstFrame.sample()));
++            if (raster->image()) {
++                if (auto nativeImage = NativeImage::create(raster->image())) {
++                    static std::once_flag logged;
++                    std::call_once(logged, [] { GST_INFO("Scarfari Win direct BGRx raster active"); });
++                    return nativeImage;
++                }
++            }
++        }
++    }
++#endif
++#if PLATFORM(WIN) && USE(SKIA)
++    auto beforeImage = traceImage ? g_get_monotonic_time() : 0;
++#endif
+     auto image = convertSampleToImage(gstFrame.sample(), gstFrame.info());
++#if PLATFORM(WIN) && USE(SKIA)
++    if (traceImage) {
++        static thread_local unsigned copies;
++        static thread_local gint64 elapsed;
++        elapsed += g_get_monotonic_time() - beforeImage;
++        if (++copies % 30 == 0)
++            GST_INFO("Scarfari Win conversion and raster: count=%u total_us=%" G_GINT64_FORMAT, copies, elapsed);
++    }
++#endif
+     if (!image)
+         return nullptr;
+     return NativeImage::create(image->image());

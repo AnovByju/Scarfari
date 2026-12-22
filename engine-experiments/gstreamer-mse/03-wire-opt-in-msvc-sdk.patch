@@ -1,0 +1,121 @@
+diff --git a/Source/WTF/wtf/PlatformWin.cmake b/Source/WTF/wtf/PlatformWin.cmake
+index bc9cd64..e943501 100644
+--- a/Source/WTF/wtf/PlatformWin.cmake
++++ b/Source/WTF/wtf/PlatformWin.cmake
+@@ -1,3 +1,14 @@
++if (ENABLE_SCARFARI_WIN_GSTREAMER_MSE)
++    # Reuse GLib utility types, not GTK's run loop or file system.
++    list(APPEND WTF_SOURCES glib/GMallocString.cpp glib/GRefPtr.cpp glib/GSpanExtras.cpp)
++    list(APPEND WTF_PUBLIC_HEADERS
++        glib/GLibExtras.h glib/GMallocString.h glib/GRefPtr.h
++        glib/GSpanExtras.h glib/GThreadSafeWeakPtr.h glib/GTypedefs.h
++        glib/GUniquePtr.h glib/GWeakPtr.h glib/RunLoopSourcePriority.h glib/WTFGType.h
++    )
++    list(APPEND WTF_LIBRARIES ScarfariWinGStreamerGLib)
++endif ()
++
+ list(APPEND WTF_SOURCES
+     generic/WorkQueueGeneric.cpp
+ 
+diff --git a/Source/WebCore/PlatformWin.cmake b/Source/WebCore/PlatformWin.cmake
+index bf361cb..8446e7d 100644
+--- a/Source/WebCore/PlatformWin.cmake
++++ b/Source/WebCore/PlatformWin.cmake
+@@ -5,6 +5,9 @@ include(platform/Curl.cmake)
+ include(platform/ImageDecoders.cmake)
+ include(platform/OpenSSL.cmake)
+ include(platform/TextureMapper.cmake)
++if (ENABLE_SCARFARI_WIN_GSTREAMER_MSE)
++    include(platform/GStreamer.cmake)
++endif ()
+ 
+ if (USE_CAIRO)
+     include(platform/Cairo.cmake)
+diff --git a/Source/WebCore/platform/GStreamer.cmake b/Source/WebCore/platform/GStreamer.cmake
+index c0fa588..b79809c 100644
+--- a/Source/WebCore/platform/GStreamer.cmake
++++ b/Source/WebCore/platform/GStreamer.cmake
+@@ -1,9 +1,11 @@
+ include(CheckCXXSymbolExists)
+ 
+ if (ENABLE_VIDEO OR ENABLE_WEB_AUDIO)
+-    list(APPEND WebCore_LIBRARIES
+-        GLib::GioUnix
+-    )
++    if (ENABLE_SCARFARI_WIN_GSTREAMER_MSE)
++        list(APPEND WebCore_LIBRARIES ScarfariWinGStreamerGLib)
++    else ()
++        list(APPEND WebCore_LIBRARIES GLib::GioUnix)
++    endif ()
+ 
+     list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES
+         "${WEBCORE_DIR}/Modules/mediastream/gstreamer"
+diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
+index 87c02ca..2c85660 100644
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -59,6 +59,9 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+ endif ()
+ 
+ WEBKIT_OPTION_BEGIN()
++WEBKIT_OPTION_DEFINE(ENABLE_SCARFARI_WIN_GSTREAMER_MSE "Experimental Windows GStreamer MSE backend" PRIVATE OFF)
++WEBKIT_OPTION_DEPEND(ENABLE_SCARFARI_WIN_GSTREAMER_MSE ENABLE_VIDEO)
++WEBKIT_OPTION_DEPEND(ENABLE_SCARFARI_WIN_GSTREAMER_MSE ENABLE_MEDIA_SOURCE)
+ 
+ WEBKIT_OPTION_DEFINE(USE_SKIA_OPENTYPE_SVG "Whether to use the Skia built-in support for OpenType SVG fonts." PUBLIC ON)
+ WEBKIT_OPTION_DEPEND(USE_SKIA_OPENTYPE_SVG USE_SKIA)
+@@ -131,6 +134,10 @@ SET_AND_EXPOSE_TO_BUILD(USE_OPENSSL ON)
+ SET_AND_EXPOSE_TO_BUILD(USE_TEXTURE_MAPPER ON)
+ SET_AND_EXPOSE_TO_BUILD(USE_THEME_ADWAITA ON)
+ SET_AND_EXPOSE_TO_BUILD(USE_MEDIA_FOUNDATION ${ENABLE_VIDEO})
++if (ENABLE_SCARFARI_WIN_GSTREAMER_MSE)
++    include(ScarfariWinGStreamerSDK)
++    SET_AND_EXPOSE_TO_BUILD(USE_GSTREAMER ON)
++endif ()
+ SET_AND_EXPOSE_TO_BUILD(USE_INSPECTOR_SOCKET_SERVER ${ENABLE_REMOTE_INSPECTOR})
+ SET_AND_EXPOSE_TO_BUILD(HAVE_GL_FENCE ON)
+ SET_AND_EXPOSE_TO_BUILD(ENABLE_DEVELOPER_MODE ${DEVELOPER_MODE})
+diff --git a/Source/cmake/ScarfariWinGStreamerSDK.cmake b/Source/cmake/ScarfariWinGStreamerSDK.cmake
+new file mode 100644
+index 0000000..58bc541
+--- /dev/null
++++ b/Source/cmake/ScarfariWinGStreamerSDK.cmake
+@@ -0,0 +1,38 @@
++# Deliberately ignore other Windows or pkg-config installations.
++if (NOT IS_ABSOLUTE "${SCARFARI_GSTREAMER_SDK}")
++    message(FATAL_ERROR "Set SCARFARI_GSTREAMER_SDK to the absolute MSVC x64 development prefix")
++endif ()
++set(_gst "${SCARFARI_GSTREAMER_SDK}")
++foreach (_header IN ITEMS include/gstreamer-1.0/gst/gst.h
++        include/gstreamer-1.0/gst/app/gstappsrc.h include/gstreamer-1.0/gst/video/video.h
++        include/glib-2.0/glib.h include/glib-2.0/gio/gio.h lib/glib-2.0/include/glibconfig.h)
++    if (NOT EXISTS "${_gst}/${_header}")
++        message(FATAL_ERROR "Incomplete Windows GStreamer SDK: missing ${_header}")
++    endif ()
++endforeach ()
++function(_scarfari_sdk_lib out name abi)
++    unset(_scarfari_lib)
++    find_file(_scarfari_lib NAMES "${name}-${abi}.lib" PATHS "${_gst}/lib" NO_DEFAULT_PATH NO_CACHE)
++    if (NOT _scarfari_lib)
++        message(FATAL_ERROR "Incomplete Windows GStreamer SDK: missing ${name}-${abi}.lib")
++    endif ()
++    # MSVC import libraries use PE/COFF. This check distinguishes them from Unix .a archives by the required name,
++    # not from a same-named x86 SDK; compile/link still verifies architecture.
++    set(${out} "${_scarfari_lib}" PARENT_SCOPE)
++endfunction()
++foreach (_entry IN ITEMS "GSTREAMER|gstreamer" "GSTREAMER_APP|gstapp" "GSTREAMER_BASE|gstbase"
++        "GSTREAMER_ALLOCATORS|gstallocators" "GSTREAMER_PBUTILS|gstpbutils"
++        "GSTREAMER_AUDIO|gstaudio" "GSTREAMER_TAG|gsttag" "GSTREAMER_VIDEO|gstvideo")
++    string(REPLACE "|" ";" _pair "${_entry}")
++    list(GET _pair 0 _var)
++    list(GET _pair 1 _library)
++    _scarfari_sdk_lib(${_var}_LIBRARIES "${_library}" "1.0")
++    set(${_var}_INCLUDE_DIRS "${_gst}/include/gstreamer-1.0")
++endforeach ()
++add_library(ScarfariWinGStreamerGLib INTERFACE IMPORTED GLOBAL)
++target_include_directories(ScarfariWinGStreamerGLib SYSTEM INTERFACE
++    "${_gst}/include/glib-2.0" "${_gst}/lib/glib-2.0/include")
++foreach (_library IN ITEMS glib gobject gio)
++    _scarfari_sdk_lib(_dependency "${_library}" "2.0")
++    target_link_libraries(ScarfariWinGStreamerGLib INTERFACE "${_dependency}")
++endforeach ()

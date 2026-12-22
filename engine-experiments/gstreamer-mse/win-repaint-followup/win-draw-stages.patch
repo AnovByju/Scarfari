@@ -1,0 +1,208 @@
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++#include "WinVideoProfile.h"
++#endif
+ #include "MediaPlayerPrivateGStreamer.h"
+ #include "TrackPrivateBaseGStreamer.h"
+ #include <optional>
+@@ -4725,7 +4728,22 @@
+         if (nativeImage) {
+             static const bool traceTiming = !g_strcmp0(g_getenv("SCARFARI_TRACE_WIN_PAINT"), "1");
+             auto beforeDraw = traceTiming ? g_get_monotonic_time() : 0;
++            static thread_local WinVideoProfile profile;
++            auto* previous = WinVideoProfile::current;
++            if (traceTiming && !previous) {
++                profile.last = WinVideoProfile::Clock::now();
++                WinVideoProfile::current = &profile;
++            }
+             context.GraphicsContext::drawVideoFrame(frame, rect, ShouldDiscardAlpha::No, { m_videoSourceOrientation });
++            if (traceTiming && !previous) {
++                WinVideoProfile::mark(&WinVideoProfile::cleanup);
++                WinVideoProfile::current = previous;
++                static thread_local unsigned count;
++                if (++count % 30 == 0) {
++                    GST_INFO("Scarfari Win stages_us: draws=%u complete=%u mapped=%u prepare=%lld setup=%lld allocate=%lld blit=%lld handle=%lld cache=%lld submit=%lld cleanup=%lld",
++                        count, profile.complete, profile.mapped, profile.prepare, profile.setup, profile.allocate, profile.blit, profile.handle, profile.cache, profile.submit, profile.cleanup);
++                }
++            }
+             if (traceTiming) {
+                 static unsigned draws;
+                 static gint64 elapsed;
+--- a/Source/WebCore/platform/graphics/gstreamer/ImageGStreamerSkia.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/ImageGStreamerSkia.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++#include "WinVideoProfile.h"
++#endif
+ #include "ImageGStreamer.h"
+ 
+ #if ENABLE(VIDEO) && USE(GSTREAMER) && USE(SKIA)
+@@ -162,12 +165,14 @@
+     // This removes one CPU copy; it does not remove the decoder readback.
+     // Limit held system-memory mappings across the process to two.
+     static const bool useMappedRGB = !g_strcmp0(g_getenv("SCARFARI_EXPERIMENT_MAPPED_RGB"), "1");
++    static const bool allowFastMalloc = !g_strcmp0(g_getenv("SCARFARI_EXPERIMENT_WIN_DIRECT_RGB"), "1");
+     static std::atomic<unsigned> retainedMappings { 0 };
+     sk_sp<SkData> storage;
+     auto stride = videoFrame.planeStride(0);
+     if (useMappedRGB && videoFrame.width() >= 3840 && videoFrame.height() >= 2160
+         && stride > 0 && gst_buffer_n_memory(buffer) == 1
+-        && gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), GST_ALLOCATOR_SYSMEM)) {
++        && (gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), GST_ALLOCATOR_SYSMEM)
++            || (allowFastMalloc && gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), "FastMalloc")))) {
+         auto bytes = imageInfo.computeByteSize(static_cast<size_t>(stride));
+         const auto& map = videoFrame.get()->map[0];
+         auto baseAddress = reinterpret_cast<uintptr_t>(map.data);
+@@ -185,6 +190,8 @@
+                 }, mapping.release());
+                 m_image = SkImages::RasterFromData(imageInfo, storage, static_cast<size_t>(stride));
+                 if (m_image) {
++                    if (auto* profile = WinVideoProfile::current)
++                        ++profile->mapped;
+                     static const bool logged = [] {
+                         GST_INFO("Scarfari bounded mapped RGB path is active");
+                         return true;
+--- a/Source/WebCore/platform/graphics/ShareableBitmap.cpp
++++ b/Source/WebCore/platform/graphics/ShareableBitmap.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++#include "gstreamer/WinVideoProfile.h"
++#endif
+ #include "ShareableBitmap.h"
+ 
+ #include "GraphicsContext.h"
+@@ -132,6 +135,9 @@
+ 
+ RefPtr<ShareableBitmap> ShareableBitmap::createFromImageDraw(const NativeImage& image, const ColorSpace& colorSpace, const IntSize& destinationSize, const IntSize& sourceSize)
+ {
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::setup);
++#endif
+     auto bitmap = ShareableBitmap::create({ destinationSize, colorSpace, unspecifiedPixelFormat, Headroom::None, !image.hasAlpha() });
+     if (!bitmap)
+         return nullptr;
+@@ -140,7 +146,13 @@
+     if (!context)
+         return nullptr;
+ 
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::allocate);
++#endif
+     context->drawNativeImage(image, FloatRect({ }, destinationSize), FloatRect({ }, sourceSize), { CompositeOperator::Copy });
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::blit);
++#endif
+     return bitmap;
+ }
+ 
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++#include "../../../../WebCore/platform/graphics/gstreamer/WinVideoProfile.h"
++#endif
+ #include "RemoteGraphicsContextProxy.h"
+ 
+ #if ENABLE(GPU_PROCESS)
+@@ -382,6 +385,9 @@
+ 
+ void RemoteGraphicsContextProxy::drawNativeImage(const NativeImage& image, const FloatRect& destRect, const FloatRect& srcRect, RasterDrawingOptions options)
+ {
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::prepare);
++#endif
+ #if HAVE(SUPPORT_HDR_DISPLAY_APIS)
+     auto headroom = options.headroom();
+     if (headroom == Headroom::FromImage)
+@@ -402,6 +408,11 @@
+     send(Messages::RemoteGraphicsContext::DrawNativeImage(image.renderingResourceIdentifier(), destRect, srcRect, clampedOptions));
+ #else
+     send(Messages::RemoteGraphicsContext::DrawNativeImage(image.renderingResourceIdentifier(), destRect, srcRect, options));
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::submit);
++    if (auto* profile = WinVideoProfile::current)
++        ++profile->complete;
++#endif
+ #endif
+ }
+ 
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteResourceCacheProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteResourceCacheProxy.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++#include "../../../../WebCore/platform/graphics/gstreamer/WinVideoProfile.h"
++#endif
+ #include "RemoteResourceCacheProxy.h"
+ #include <wtf/Borrow.h>
+ 
+@@ -227,7 +230,13 @@
+             << " ShareableBitmap could not be created; bailing.");
+         return false;
+     }
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::handle);
++#endif
+     m_remoteRenderingBackendProxy->cacheNativeImage(WTF::move(*handle), image.renderingResourceIdentifier());
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++    WinVideoProfile::mark(&WinVideoProfile::cache);
++#endif
+     return true;
+ }
+ 
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/gstreamer/WinVideoProfile.h
+@@ -0,0 +1,37 @@
++#pragma once
++
++#if PLATFORM(WIN) && USE(SKIA) && USE(GSTREAMER)
++#include <chrono>
++#include <cstdint>
++
++namespace WebCore {
++
++// Only populated during a synchronous GStreamer remote native-image draw.
++// Each timestamp closes one exclusive CPU-side wall-time interval.
++struct WinVideoProfile {
++    using Clock = std::chrono::steady_clock;
++    static inline thread_local WinVideoProfile* current { nullptr };
++    Clock::time_point last;
++    int64_t prepare { 0 };
++    int64_t setup { 0 };
++    int64_t allocate { 0 };
++    int64_t blit { 0 };
++    int64_t handle { 0 };
++    int64_t cache { 0 };
++    int64_t submit { 0 };
++    int64_t cleanup { 0 };
++    unsigned complete { 0 };
++    unsigned mapped { 0 };
++
++    static void mark(int64_t WinVideoProfile::*field)
++    {
++        if (auto* active = current) {
++            auto now = Clock::now();
++            active->*field += std::chrono::duration_cast<std::chrono::microseconds>(now - active->last).count();
++            active->last = now;
++        }
++    }
++};
++
++} // namespace WebCore
++#endif

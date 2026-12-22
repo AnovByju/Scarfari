@@ -1,0 +1,39 @@
+--- a/Source/WebCore/platform/graphics/gstreamer/ImageGStreamerSkia.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/ImageGStreamerSkia.cpp
+@@ -169,7 +169,14 @@
+     static std::atomic<unsigned> retainedMappings { 0 };
+     sk_sp<SkData> storage;
+     auto stride = videoFrame.planeStride(0);
+-    if (useMappedRGB && videoFrame.width() >= 3840 && videoFrame.height() >= 2160
++    // Preserve the original 4K experiment. Smaller opaque sink frames can
++    // share the same two mapping slots without an extra raster allocation.
++    static const bool mapVideo = !g_strcmp0(g_getenv("SCARFARI_WIN_MAP_VIDEO"), "1");
++    bool canMapVideo = mapVideo && videoFrame.format() == GST_VIDEO_FORMAT_BGRx
++        && videoFrame.width() > 0 && videoFrame.height() > 0
++        && !gst_buffer_get_video_crop_meta(buffer) && stride > 0
++        && static_cast<size_t>(stride) >= imageInfo.minRowBytes();
++    if (useMappedRGB && (canMapVideo || (videoFrame.width() >= 3840 && videoFrame.height() >= 2160))
+         && stride > 0 && gst_buffer_n_memory(buffer) == 1
+         && (gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), GST_ALLOCATOR_SYSMEM)
+             || (allowFastMalloc && gst_memory_is_type(gst_buffer_peek_memory(buffer, 0), "FastMalloc")))) {
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4508,6 +4508,18 @@
+         Locker locker { m_drawLock };
+         if (m_isBeingDestroyed)
+             return;
++#if PLATFORM(WIN) && !USE(COORDINATED_GRAPHICS)
++        // The sink clock already paces playback. Waiting here for a busy page
++        // makes the decoder late as well. Keep only the latest sample (above)
++        // and at most one pending main-thread invalidation. Never re-arm an
++        // active timer: a steady stream could otherwise starve its callback.
++        static const bool coalesce = !g_strcmp0(g_getenv("SCARFARI_WIN_COALESCE_REPAINT"), "1");
++        if (coalesce) {
++            if (!m_drawTimer.isActive())
++                m_drawTimer.startOneShot(0_s);
++            return;
++        }
++#endif
+         m_drawTimer.startOneShot(0_s);
+         m_drawCondition.wait(m_drawLock);
+         return;

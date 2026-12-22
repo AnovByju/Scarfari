@@ -1,0 +1,107 @@
+diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
+index 5ca8dad..06f5fc5 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
+@@ -53,6 +53,9 @@
+ #include <wtf/URL.h>
+ #include <wtf/UUID.h>
+ #include <wtf/ZippedRange.h>
++#if ENABLE(SCARFARI_WIN_GSTREAMER_MSE)
++#include <wtf/RunLoop.h>
++#endif
+ #include <wtf/glib/GLibExtras.h>
+ #include <wtf/glib/GMallocString.h>
+ #include <wtf/glib/GSpanExtras.h>
+@@ -1095,6 +1098,59 @@ static GQuark customMessageHandlerQuark()
+     return quark;
+ }
+ 
++#if ENABLE(SCARFARI_WIN_GSTREAMER_MSE)
++// Windows keeps its native RunLoop. Drive only GStreamer's bus sources with a
++// private context; never iterate GTK's global default context on Windows.
++class WindowsGStreamerBusLoop {
++public:
++    GSource* attach(GstBus* bus)
++    {
++        RELEASE_ASSERT(RunLoop::isMain());
++        auto* source = gst_bus_create_watch(bus);
++        RELEASE_ASSERT(source);
++        g_source_set_priority(source, RunLoopSourcePriority::RunLoopDispatcher);
++        g_source_set_callback(source, G_SOURCE_FUNC(gst_bus_async_signal_func), nullptr, nullptr);
++        RELEASE_ASSERT(g_source_attach(source, m_context));
++        if (!m_watchCount++)
++            m_timer.startRepeating(8_ms);
++        return source;
++    }
++
++    void detach(GSource* source)
++    {
++        RELEASE_ASSERT(RunLoop::isMain());
++        g_source_destroy(source);
++        g_source_unref(source);
++        RELEASE_ASSERT(m_watchCount);
++        if (!--m_watchCount)
++            m_timer.stop();
++    }
++
++    static WindowsGStreamerBusLoop& singleton()
++    {
++        static NeverDestroyed<WindowsGStreamerBusLoop> loop;
++        return loop.get();
++    }
++
++private:
++    GMainContext* m_context { g_main_context_new() };
++    unsigned m_watchCount { 0 };
++    RunLoop::Timer m_timer { Ref { RunLoop::mainSingleton() }, "GStreamer bus"_s, [this] {
++        // Bound each tick so a burst of state changes cannot starve the UI loop.
++        for (unsigned i = 0; i < 16 && m_watchCount; ++i) {
++            if (!g_main_context_iteration(m_context, FALSE))
++                break;
++        }
++    } };
++};
++
++static GQuark windowsBusSourceQuark()
++{
++    static GQuark quark = g_quark_from_static_string("webkit-windows-gstreamer-bus-source");
++    return quark;
++}
++#endif
++
+ void disconnectSimpleBusMessageCallback(GstElement* pipeline)
+ {
+     auto handler = GPOINTER_TO_UINT(g_object_get_qdata(G_OBJECT(pipeline), customMessageHandlerQuark()));
+@@ -1103,7 +1159,12 @@ void disconnectSimpleBusMessageCallback(GstElement* pipeline)
+ 
+     GRefPtr bus = adoptGRef(gst_pipeline_get_bus(GST_PIPELINE(pipeline)));
+     g_signal_handler_disconnect(bus.get(), handler);
++#if ENABLE(SCARFARI_WIN_GSTREAMER_MSE)
++    if (auto* source = static_cast<GSource*>(g_object_steal_qdata(G_OBJECT(pipeline), windowsBusSourceQuark())))
++        WindowsGStreamerBusLoop::singleton().detach(source);
++#else
+     gst_bus_remove_signal_watch(bus.get());
++#endif
+     g_object_set_qdata(G_OBJECT(pipeline), customMessageHandlerQuark(), nullptr);
+ }
+ 
+@@ -1137,7 +1198,9 @@ static void dumpPipeline(const GRefPtr<GstElement>& pipeline, String&& dotFileNa
+ void connectSimpleBusMessageCallback(GstElement* pipeline, Function<void(GstMessage*)>&& customHandler, AsynchronousPipelineDumping asynchronousPipelineDumping)
+ {
+     GRefPtr bus = adoptGRef(gst_pipeline_get_bus(GST_PIPELINE(pipeline)));
++#if !ENABLE(SCARFARI_WIN_GSTREAMER_MSE)
+     gst_bus_add_signal_watch_full(bus.get(), RunLoopSourcePriority::RunLoopDispatcher);
++#endif
+ 
+     auto data = createMessageBusData();
+     data->pipeline.reset(pipeline);
+@@ -1196,6 +1259,9 @@ void connectSimpleBusMessageCallback(GstElement* pipeline, Function<void(GstMess
+         destroyMessageBusData(reinterpret_cast<MessageBusData*>(data));
+     }), static_cast<GConnectFlags>(0));
+     g_object_set_qdata(G_OBJECT(pipeline), customMessageHandlerQuark(), GUINT_TO_POINTER(handler));
++#if ENABLE(SCARFARI_WIN_GSTREAMER_MSE)
++    g_object_set_qdata(G_OBJECT(pipeline), windowsBusSourceQuark(), WindowsGStreamerBusLoop::singleton().attach(bus.get()));
++#endif
+ }
+ 
+ template<>
