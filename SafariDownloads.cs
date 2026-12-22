@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 internal sealed partial class SafariDownloads : IDisposable
 {
@@ -30,16 +31,17 @@ internal sealed partial class SafariDownloads : IDisposable
     }
 
     internal bool HasWebsiteRasterForFixture => _popup?.HasWebsiteRasterForFixture==true;
+    internal bool HadGaussianEndpointsForFixture => _popup?.HadGaussianEndpointsForFixture==true;
     internal bool HasNativeWebsiteOpacityForFixture =>
         _popup is { Visible:true } popup && PopupMaterial.HasNativeOpacity(popup.Handle,PopupMaterial.WebsiteAlpha);
 
     internal void Toggle(Control anchor) => Toggle(anchor.RectangleToScreen(anchor.ClientRectangle));
 
-    internal void Toggle(Rectangle anchor)
+    internal void Toggle(Rectangle anchor, bool animate=true)
     {
         if (_disposed) return;
-        if (_popup is { Visible: true }) { _popup.Close(); return; }
-        var popup = new DownloadsPopup(this, anchor);
+        if (_popup is { Visible: true }) { _popup.ToggleMotion(); return; }
+        var popup = new DownloadsPopup(this, anchor, animate);
         _popup = popup;
         popup.FormClosed += (_, _) => { if (_popup == popup) _popup = null; };
         popup.Show(_owner);
@@ -50,7 +52,7 @@ internal sealed partial class SafariDownloads : IDisposable
     internal string? CheckShadowForFixture(Rectangle anchor)
     {
         if (_popup is { Visible:true }) return "already open";
-        Toggle(anchor);
+        Toggle(anchor, animate:false);
         var popup=_popup;
         string? failure=popup is null ? "closed while showing" : !popup.Visible ? "not visible" : popup.HasShadowForCheck==SystemInformation.HighContrast ? "shadow did not match contrast" : PopupMaterial.AllowsTransparency && !popup.HasStartSceneForCheck ? "missing the actual Start Page scene" : null;
         popup?.Close();
@@ -60,12 +62,20 @@ internal sealed partial class SafariDownloads : IDisposable
     internal bool CheckEmptyForFixture(Rectangle anchor)
     {
         if (HasRows) return false;
-        using var popup = new DownloadsPopup(this, anchor);
-        if(!popup.CheckEmptyForFixture())return false;
+        using var popup = new DownloadsPopup(this, anchor, false);
+        if(!popup.CheckEmptyForFixture() || !DownloadsRevealMotion.Check() || !GlassBackdrop.CheckDownloadsFrostForFixture())return false;
         var transfer=new DownloadRow{Name="Progress check",Bytes=12,Expected=120};
         _rows.Add(transfer);
         try{return popup.CheckProgressForFixture(transfer);}
         finally{_rows.Remove(transfer);}
+    }
+
+    internal string? CheckSpringForFixture(Rectangle anchor,string imagePath)
+    {
+        if(!GlassMotion.Enabled || !PopupMaterial.AllowsTransparency)return null;
+        using var popup=new DownloadsPopup(this,anchor,true);
+        popup.Show(_owner);
+        return popup.ProbeMotion(imagePath);
     }
 
     private void Changed()
@@ -111,7 +121,19 @@ internal sealed partial class SafariDownloads : IDisposable
         private readonly int _width, _arrowHeight, _rowHeight;
         private readonly Font _nameFont=new("Segoe UI",9.8f,FontStyle.Bold),_detailFont=new("Segoe UI",8.7f),
             _titleFont=new("Segoe UI Semibold",10),_revealFont=new("Segoe MDL2 Assets",10.5f),_bodyFont=new("Segoe UI",10);
-        private readonly AnimationPulse _fade=new();
+        private readonly AnimationPulse _motionPulse=new();
+        private readonly double _targetOpacity;
+        private readonly bool _animate;
+        private Bitmap? _motionImage,_motionBaseFrost;
+        private bool _captureBaseFrost,_hadGaussianEndpoints;
+        private readonly System.Windows.Forms.Timer _openingWait=new(){Interval=85};
+        internal bool HadGaussianEndpointsForFixture=>_hadGaussianEndpoints;
+        private GraphicsPath? _motionOutline;
+        private Rectangle _finalBounds;
+        private Point _pivot;
+        private long _motionStart;
+        private double _phase,_velocity,_initialPhase,_initialVelocity,_frostProgress,_frostFrom;
+        private bool _wantsOpen=true,_refreshAfterMotion,_tearingDown;
         private int _tip;
         private bool _opensAbove;
         private int ContentTop=>_opensAbove?0:_arrowHeight;
@@ -123,11 +145,13 @@ internal sealed partial class SafariDownloads : IDisposable
         {
             if(_glass is not null || _model._owner is not Browser browser)return;
             browser.RequestWebsitePopupScene(image=>{
-                if(IsDisposed || !Visible){image.Dispose();return;}
+                if(_tearingDown || IsDisposed || !Visible){image.Dispose();return;}
                 if(_glass?.IsWebsiteRaster==true && !image.IsWebsiteRaster){image.Dispose();return;}
                 _glass?.Dispose();
                 _glass=image;Invalidate(true);
-            },()=>Visible && !IsDisposed);
+                if(_openingWait.Enabled && image.HasDownloadsBase && _wantsOpen && _motionImage is null)
+                    BeginMotion(true);
+            },()=>Visible && !IsDisposed,downloadsMotion:true);
         }
         internal bool CheckProgressForFixture(DownloadRow row)
         {
@@ -147,7 +171,7 @@ internal sealed partial class SafariDownloads : IDisposable
 
         private int P(double n) => (int)Math.Round(n * _model._owner.DeviceDpi / 96d);
 
-        internal DownloadsPopup(SafariDownloads model, Rectangle anchor)
+        internal DownloadsPopup(SafariDownloads model, Rectangle anchor, bool animate)
         {
             _model = model;
             _anchor = anchor;
@@ -166,23 +190,21 @@ internal sealed partial class SafariDownloads : IDisposable
             BackColor = _palette.Frame;
             ForeColor = _text;
             Font = _bodyFont;
-            double targetOpacity=PopupMaterial.WebsiteOpacity(
+            _targetOpacity=PopupMaterial.WebsiteOpacity(
                 model._owner is Browser { WebsitePopupOverLivePage:true },Light)/255d;
-            if(GlassMotion.Enabled && PopupMaterial.AllowsTransparency) {
-                Opacity=.72;
-                Shown+=(_,_)=>{
-                    if(IsDisposed)return;
-                    long start=GlassMotion.Now;
-                    _fade.Tick+=(_,_)=>{
-                        double elapsed=GlassMotion.Elapsed(start);
-                        var (pos,_)=GlassMotion.DampedSpring(.72,targetOpacity,0,elapsed,GlassMotion.HoverMs);
-                        Opacity=Math.Clamp(pos,0,1);
-                        if(elapsed>=GlassMotion.HoverMs){Opacity=targetOpacity;_fade.Stop();}
-                    };
-                    _fade.Start();
-                };
-            }
-            else if(targetOpacity<1)Opacity=targetOpacity;
+            _animate=animate && GlassMotion.Enabled && PopupMaterial.AllowsTransparency;
+            _motionPulse.Tick+=(_,_)=>AdvanceMotion();
+            _openingWait.Tick+=(_,_)=>{
+                _openingWait.Stop();
+                if(!_tearingDown && !IsDisposed && _wantsOpen && _motionImage is null)BeginMotion(true);
+            };
+            Opacity=_animate?0:_targetOpacity;
+            if(_animate)Shown+=(_,_)=>BeginInvoke((Action)(()=>{
+                if(_tearingDown || IsDisposed || !_wantsOpen || _motionImage is not null)return;
+                if(_glass?.HasDownloadsBase==true || _model._owner is not Browser { WebsitePopupOverLivePage:true })
+                    BeginMotion(true);
+                else _openingWait.Start();
+            }));
             _list = new FlowLayoutPanel {
                 FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true,
                 BorderStyle = BorderStyle.None, BackColor = Color.Transparent
@@ -196,8 +218,12 @@ internal sealed partial class SafariDownloads : IDisposable
             _clear.Click += (_, _) => _model.ClearCompleted();
             Controls.Add(_list);
             Controls.Add(_clear);
-            Deactivate += (_, _) => { if (Visible) Close(); };
-            KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; Close(); } };
+            Deactivate += (_, _) => {
+                // The toolbar click itself toggles the popover. Do not
+                // treat the same click as both dismissal and reopening.
+                if(!_tearingDown && Visible && !_anchor.Contains(Cursor.Position))DismissMotion();
+            };
+            KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; DismissMotion(); } };
             RefreshRows();
         }
         protected override CreateParams CreateParams
@@ -208,6 +234,7 @@ internal sealed partial class SafariDownloads : IDisposable
         internal void RefreshRows()
         {
             if (IsDisposed) return;
+            if(_motionImage is not null){_refreshAfterMotion=true;return;}
             // Progress callbacks keep the current controls, scroll position and keyboard focus.
             var source=_model._rows;
             if(source.Count>0 && source.Count==_list.Controls.Count) {
@@ -259,7 +286,8 @@ internal sealed partial class SafariDownloads : IDisposable
 
         internal void ShowShadow()
         {
-            if(IsDisposed || !Visible || Width<4 || Height<4) return;
+            if(_tearingDown || IsDisposed || !Visible || Width<4 || Height<4) return;
+            if(_animate && Opacity<=0){_shadow.Dispose();return;}
             using var shape=Shape();
             _shadow.Show(this,shape);
         }
@@ -281,7 +309,143 @@ internal sealed partial class SafariDownloads : IDisposable
             g.Restore(state);
         }
 
-        private GraphicsPath Shape()
+        // Use a single rendered panel during motion, including its contents
+        // and frost. Real controls keep their normal layout at rest.
+        internal void ToggleMotion() {
+            if(_wantsOpen)DismissMotion();
+            else BeginMotion(true);
+        }
+        private void DismissMotion() {
+            if(_tearingDown || !_wantsOpen)return;
+            if(_motionImage is null && Opacity==0){_openingWait.Stop();Close();return;}
+            if(!_animate || !GlassMotion.Enabled){Close();return;}
+            BeginMotion(false);
+        }
+        private void BeginMotion(bool opening) {
+            if(_tearingDown || Disposing || IsDisposed)return;
+            _openingWait.Stop();
+            if(!_animate || !GlassMotion.Enabled){
+                if(opening){Opacity=_targetOpacity;ShowShadow();}
+                else Close();
+                return;
+            }
+            if(_motionImage is null){
+                Bitmap? capture=null,baseFrost=null;
+                try{
+                    _finalBounds=Bounds;
+                    _pivot=new Point(_finalBounds.X+_tip,
+                        _opensAbove?_finalBounds.Bottom-1:_finalBounds.Top);
+                    capture=new Bitmap(Width,Height);
+                    DrawToBitmap(capture,ClientRectangle);
+                    if(_glass?.HasOwnedPixels==true){
+                        // Both images have the same content, glyphs and rims.
+                        // Only the already blurred underlying scene differs.
+                        baseFrost=new Bitmap(Width,Height);
+                        _captureBaseFrost=true;
+                        try{DrawToBitmap(baseFrost,ClientRectangle);}
+                        finally{_captureBaseFrost=false;}
+                    }
+                    _motionOutline=Shape();
+                    _motionImage=capture;capture=null;
+                    _motionBaseFrost=baseFrost;baseFrost=null;_hadGaussianEndpoints|=_motionBaseFrost is not null && _glass?.HasDownloadsBase==true;
+                }catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException){
+                    capture?.Dispose();baseFrost?.Dispose();_motionOutline?.Dispose();_motionOutline=null;
+                    if(opening){Opacity=_targetOpacity;ShowShadow();}
+                    else Close();
+                    return;
+                }
+                _phase=opening?0:1;_velocity=0;_frostProgress=opening?0:1;
+                SuspendLayout();
+                _clear.Visible=false;_list.Visible=false;
+            }
+            // Preserve the last displayed position and signed velocity when
+            // the user quickly reverses the animation.
+            _wantsOpen=opening;
+            _initialPhase=_phase;_initialVelocity=_velocity;_frostFrom=_frostProgress;
+            _motionStart=GlassMotion.Now;
+            RenderMotionFrame();
+            _motionPulse.Start();
+        }
+        internal string? ProbeMotion(string imagePath){
+            if(_motionImage is null)BeginMotion(true);
+            _motionPulse.Stop();
+            if(_motionImage is null || _motionOutline is null)return "rendered snapshot missing";
+            if(_glass?.HasOwnedPixels==true && _motionBaseFrost is null)return "Gaussian fade layers missing";
+            var full=_finalBounds;
+            if(Bounds.Width!=DownloadsRevealMotion.Bounds(full,_pivot,0).Width || Bounds.Width>full.Width*.41)
+                return "first frame did not start compact at the button";
+            _phase=.45;_frostProgress=.45;RenderMotionFrame();
+            if(Bounds.Width>=full.Width || _list.Visible || _clear.Visible ||
+               Math.Abs(Opacity-_targetOpacity*DownloadsRevealMotion.SubtleFade(_phase))>.01 ||
+               Math.Abs(Bounds.Top-full.Top)>1)return "scaled opening frame or foreground opacity changed";
+            using(var image=new Bitmap(_motionImage))image.Save(imagePath,System.Drawing.Imaging.ImageFormat.Png);
+            _phase=1.03;_frostProgress=1;RenderMotionFrame();
+            if(Bounds.Width<=full.Width)return "spring did not overshoot";
+            FinishMotion();
+            if(Bounds!=full || !_clear.Visible || !_list.Visible || !HasShadowForCheck ||
+               Math.Abs(Opacity-_targetOpacity)>.01)return "final live popup not restored";
+            BeginMotion(false);_motionPulse.Stop();
+            if(_motionImage is null)return "close snapshot missing";
+            _phase=DownloadsRevealMotion.CloseTarget+.02;_frostProgress=.04;RenderMotionFrame();
+            if(Bounds.Width>full.Width*.14 || Math.Abs(Opacity-_targetOpacity*DownloadsRevealMotion.SubtleFade(_phase))>.01)return "closing frame did not collapse to button or subtle opacity changed";
+            ToggleMotion();_motionPulse.Stop();
+            if(!_wantsOpen || Math.Abs(_initialPhase-(DownloadsRevealMotion.CloseTarget+.02))>.00001 || Math.Abs(_frostFrom-.04)>.00001)return "rapid reversal did not retain phase";
+            FinishMotion();
+            if(Bounds!=full || !_clear.Visible)return "reopened popup not restored";
+            Close();
+            return HasShadowForCheck?"shadow left after close":null;
+        }
+        private void AdvanceMotion(){
+            if(_tearingDown || IsDisposed || _motionImage is null){_motionPulse.Stop();return;}
+            double elapsed=GlassMotion.Elapsed(_motionStart)/1000;
+            (_phase,_velocity)=DownloadsRevealMotion.Sample(_initialPhase,_initialVelocity,_wantsOpen,elapsed);
+            _frostProgress=DownloadsRevealMotion.FrostTime(_frostFrom,_wantsOpen,elapsed);
+            bool frostDone=_wantsOpen?_frostProgress>=1:_frostProgress<=0;
+            if(!GlassMotion.Enabled || (frostDone && DownloadsRevealMotion.Settled(_phase,_velocity,_wantsOpen,elapsed))){
+                FinishMotion();
+                return;
+            }
+            RenderMotionFrame();
+        }
+        private void RenderMotionFrame(){
+            var frame=DownloadsRevealMotion.Bounds(_finalBounds,_pivot,_phase);
+            if(Bounds!=frame)Bounds=frame;
+            SetMask();
+            // A slight eight-percent foreground fade, independent of the
+            // more pronounced and longer Gaussian glass transition.
+            double alpha=_targetOpacity*DownloadsRevealMotion.SubtleFade(_phase);
+            // Paint the compact, clipped first frame while still hidden.
+            // Never expose an old full-sized surface on the first present.
+            if(Opacity==0){Invalidate();Update();}
+            if(Math.Abs(Opacity-alpha)>.002)Opacity=alpha;
+            Invalidate();
+            ShowShadow();
+        }
+        private void FinishMotion(){
+            _motionPulse.Stop();
+            if(!_wantsOpen){Close();return;}
+            Bounds=_finalBounds;
+            _motionImage?.Dispose();_motionImage=null;
+            _motionBaseFrost?.Dispose();_motionBaseFrost=null;
+            _motionOutline?.Dispose();_motionOutline=null;
+            _phase=1;_velocity=0;_frostProgress=1;
+            SetMask();
+            _list.Visible=true;_clear.Visible=true;
+            ResumeLayout(false);
+            if(_refreshAfterMotion){_refreshAfterMotion=false;RefreshRows();}
+            Opacity=_targetOpacity;
+            Invalidate(true);
+            ShowShadow();
+        }
+        private GraphicsPath Shape(){
+            if(_motionOutline is null || _motionImage is null)return StaticShape();
+            var outline=(GraphicsPath)_motionOutline.Clone();
+            using var matrix=new Matrix();
+            matrix.Scale((float)Width/_motionImage.Width,(float)Height/_motionImage.Height);
+            outline.Transform(matrix);
+            return outline;
+        }
+        private GraphicsPath StaticShape()
         {
             var r = Math.Max(1,Math.Min(P(11),(Height-_arrowHeight-1)/2));
             var top = _arrowHeight;
@@ -302,19 +466,50 @@ internal sealed partial class SafariDownloads : IDisposable
             return p;
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e) => PaintBackdrop(e.Graphics);
+        protected override void OnPaintBackground(PaintEventArgs e) {
+            if(_motionImage is null){PaintBackdrop(e.Graphics);return;}
+            e.Graphics.InterpolationMode=InterpolationMode.HighQualityBilinear;
+            e.Graphics.PixelOffsetMode=PixelOffsetMode.HighQuality;
+            if(_motionBaseFrost is null || DownloadsRevealMotion.Frost(_frostProgress)>=1){
+                e.Graphics.DrawImage(_motionImage,ClientRectangle);
+                return;
+            }
+            e.Graphics.DrawImage(_motionBaseFrost,ClientRectangle);
+            using var attrs=new ImageAttributes();
+            attrs.SetColorMatrix(new ColorMatrix {Matrix33=DownloadsRevealMotion.Frost(_frostProgress)});
+            attrs.SetWrapMode(WrapMode.TileFlipXY);
+            // Only the Gaussian backdrop changes between the two renders;
+            // the foreground text, rim and controls keep their native detail.
+            e.Graphics.DrawImage(_motionImage,ClientRectangle,0,0,_motionImage.Width,_motionImage.Height,GraphicsUnit.Pixel,attrs);
+        }
         private void PaintBackdrop(Graphics g)
         {
-            if(Width<4 || Height<4) return;
+            if(_tearingDown || Width<4 || Height<4) return;
             using var shape=Shape();
             bool scene=_glass?.HasOwnedPixels==true;
-            PopupMaterial.PaintWebMenuFrost(g,shape,ClientRectangle,_palette,drawUnderlay: scene ? canvas=>
-                _glass?.Paint(canvas,_model._owner.PointToClient(Location)) : null,startScene:scene,websiteFrost:_glass?.IsFreshWebsite==true);
+            PopupMaterial.PaintWebMenuFrost(g,shape,ClientRectangle,_palette,drawUnderlay: scene ? canvas=>{
+                Point origin=_model._owner.PointToClient(Location);
+                if(_captureBaseFrost)_glass?.PaintDownloadsBase(canvas,origin);
+                else _glass?.PaintDownloadsFrost(canvas,origin);
+            } : null,startScene:scene,websiteFrost:_glass?.IsFreshWebsite==true);
+        }
+        protected override void OnFormClosing(FormClosingEventArgs e){
+            _tearingDown=true;
+            _openingWait.Stop();
+            _motionPulse.Stop();
+            base.OnFormClosing(e);
+            if(e.Cancel)_tearingDown=false;
         }
         protected override void Dispose(bool disposing)
         {
             if(disposing){
-                _fade.Dispose();_shadow?.Dispose();_glass?.Dispose();
+                _tearingDown=true;
+                _openingWait.Stop();_openingWait.Dispose();_motionPulse.Dispose();
+                var image=_motionImage;_motionImage=null;image?.Dispose();
+                var baseFrost=_motionBaseFrost;_motionBaseFrost=null;baseFrost?.Dispose();
+                var outline=_motionOutline;_motionOutline=null;outline?.Dispose();
+                var glass=_glass;_glass=null;glass?.Dispose();
+                _shadow?.Dispose();
                 _nameFont.Dispose();_detailFont.Dispose();_titleFont.Dispose();_revealFont.Dispose();_bodyFont.Dispose();
             }
             base.Dispose(disposing);
@@ -322,6 +517,7 @@ internal sealed partial class SafariDownloads : IDisposable
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            if(_tearingDown || _motionImage is not null)return;
             var title = _titleFont;
             bool centered=Width>=P(216);
             var titleBounds=centered ? new Rectangle(P(62),ContentTop+P(3),Width-P(124),P(27)) :

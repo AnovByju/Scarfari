@@ -570,7 +570,8 @@ internal sealed partial class Browser : Form, IMessageFilter
             _fullscreenEdge.SetBounds(0, 0, width, LogicalToDeviceUnits(6));
             int top = _fullscreen ? 0 : (_tabs.Visible ? _tabs.Bottom : _toolbar.Bottom);
             _sidebar.SetBounds(left-panelWidth,0,panelWidth,height);
-            _sidebar.SetMotionSqueeze(_sidebarMotion.Enabled?_sidebarReveal:0);
+            // Reference motion translates the entire glass panel at constant size.
+            _sidebar.SetMotionSqueeze(0);
             _sidebar.PlaceHeader(_toolbar.Height);
             int inputRail=LayoutInputRail(width,top,left,height);
             var viewport = new Rectangle(left, top, Math.Max(0, width - left - inputRail), Math.Max(0, height - top));
@@ -778,7 +779,7 @@ internal sealed partial class Browser : Form, IMessageFilter
             _dcompSidebar.EnsureInitialized(Handle);
         if(useDComp){
             double d=(_sidebarRequested?1:0)-_sidebarFrom;
-            double dur=Math.Max(100,(_sidebarRequested?260:240)*Math.Abs(d));
+            double dur=GlassMotion.SidebarDuration(_sidebarRequested,d);
             int pw=Math.Min(_sidebar.SidebarWidth,Math.Max(0,ClientSize.Width/2));
             bool uploaded=_dcompSidebar.IsActive;
             if(!uploaded){
@@ -812,7 +813,7 @@ internal sealed partial class Browser : Form, IMessageFilter
     {
         double distance=(_sidebarRequested ? 1 : 0)-_sidebarFrom;
         bool easeClosing=!_sidebarRequested && !(_sidebarMotionCheck && _oldSidebarCloseForTiming);
-        double duration=Math.Max(100,(_sidebarRequested ? 260 : easeClosing ? 240 : 205)*Math.Abs(distance));
+        double duration=!_sidebarRequested && !easeClosing?Math.Max(100,205*Math.Abs(distance)):GlassMotion.SidebarDuration(_sidebarRequested,distance);
         long now=GlassMotion.Now;
         double gap=System.Diagnostics.Stopwatch.GetElapsedTime(_sidebarBegan,now).TotalMilliseconds;
         if(SidebarTimingOnly)(_sidebarRequested ? _sidebarOpenGaps : _sidebarCloseGaps).Add((long)Math.Round(gap));
@@ -1227,9 +1228,15 @@ internal sealed partial class Browser : Form, IMessageFilter
     }
     private void SelectTab(Tab tab)
     {
-        bool overviewHandoff=_showOverview && _active!=tab && !_fullscreen && !_closing &&
-            !_sidebarMotion.Enabled && !_inNativeSizeMove && _smoke is null;
-        ThemeCrossfade.ChangeTabToolbar(overviewHandoff,()=>SelectTabCore(tab),_toolbar);
+        // Ordinary tab switches and overview handoffs share the same chrome fade.
+        bool animate=_active!=null && _active!=tab && !_fullscreen && !_closing &&
+            !_sidebarMotion.Enabled && !_inNativeSizeMove && _smoke is null &&
+            WindowState!=FormWindowState.Minimized && !SystemInformation.HighContrast;
+        var previous=_toolbar.Palette;
+        bool startGlass=_toolbar.SafariStartGlass,wasHome=_home.Visible;
+        bool IsMaterialChange()=>previous!=_toolbar.Palette ||
+            startGlass!=_toolbar.SafariStartGlass || wasHome!=_home.Visible;
+        ThemeCrossfade.ChangeTabToolbar(animate,()=>SelectTabCore(tab),IsMaterialChange,_toolbar,_tabs);
     }
 
     private void SelectTabCore(Tab tab)
@@ -1762,10 +1769,9 @@ internal sealed partial class Browser : Form, IMessageFilter
                 bool reduce=_sidebarReveal==1 && _sidebar.Visible && !_sidebarMotion.Enabled;
                 SetSidebar(false,animate:false);
                 reduce &= _sidebarReveal==0 && !_sidebar.Visible && !_sidebarMotion.Enabled;
-                ok &= (SystemInformation.HighContrast || (_sidebarSqueezeOpen>=2 && _sidebarSqueezeClose>=2))
-                    && !_sidebar.SqueezedForFixture;
+                ok &= _sidebarSqueezeOpen==0 && _sidebarSqueezeClose==0 && !_sidebar.SqueezedForFixture;
                 ok &= reduce && (!SidebarRailCheck || (_sidebarRailSamples>=2 && _sidebarRailFailures==0));
-                FinishSmoke($"Reduced motion snap={reduce}; OPEN frames={_sidebarOpenSteps}; CLOSE frames={_sidebarCloseSteps}; full-height header and opaque glass pass; reversed without jumping; clean seams={_sidebarCleanFrames}, seam failures={_sidebarSeamFailures}, chrome jumps={_sidebarChromeJumps}, composite Favorites frames={_sidebarFavoriteFrames}, Favorites failures={_sidebarFavoriteFailures}, squeeze={_sidebarSqueezeOpen}/{_sidebarSqueezeClose}, detail={_sidebarSeamDetail}, protected moves={_sidebarNoCopyMoves}, tab-rail composites={_sidebarRailSamples}, black backing={_sidebarRailFailures}, restored={ok}{(SidebarTimingOnly ? SidebarTimingReport : "")}",ok?0:1);
+                FinishSmoke($"Reduced motion snap={reduce}; OPEN frames={_sidebarOpenSteps}; CLOSE frames={_sidebarCloseSteps}; full-height header and opaque glass pass; reversed without jumping; clean seams={_sidebarCleanFrames}, seam failures={_sidebarSeamFailures}, chrome jumps={_sidebarChromeJumps}, composite Favorites frames={_sidebarFavoriteFrames}, Favorites failures={_sidebarFavoriteFailures}, constant-width slide (pinch frames={_sidebarSqueezeOpen}/{_sidebarSqueezeClose}), detail={_sidebarSeamDetail}, protected moves={_sidebarNoCopyMoves}, tab-rail composites={_sidebarRailSamples}, black backing={_sidebarRailFailures}, restored={ok}{(SidebarTimingOnly ? SidebarTimingReport : "")}",ok?0:1);
             } else if(DateTime.UtcNow>_deadline) FinishSmoke($"FAIL: motion incomplete in phase {_sidebarTestPhase}",1);
             return;
         }

@@ -93,6 +93,8 @@ internal sealed partial class Browser
         private readonly string _title,_emptyText;
         private readonly ChromePalette _palette;
         private readonly AnimationPulse _animation=new();
+        private readonly PopupShadow _shadow=new();
+        private int _revealedHeight;
         private readonly Rectangle _target;
         private readonly int _dpi,_footer,_radius;
         private readonly bool _animate;
@@ -166,8 +168,16 @@ internal sealed partial class Browser
             using var shape=SafariSearchPopup.Round(ClientRectangle,_radius);
             var clip=new Region(shape);
             clip.Intersect(new Rectangle(0,0,Width,shown));
-            var prior=Region;Region=clip;prior?.Dispose();
+            var prior=Region;Region=clip;prior?.Dispose();_revealedHeight=shown;UpdateShadow();
         }
+        private void UpdateShadow()
+        {
+            if(!Visible || !IsHandleCreated || _revealedHeight<6){_shadow.Dispose();return;}
+            var visible=new Rectangle(0,0,Width,_revealedHeight);
+            using var shape=SafariSearchPopup.Round(visible,_radius);
+            _shadow.Show(this,shape,_radius,visibleBounds:visible);
+        }
+        protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(_shadow is not null)UpdateShadow();}
         protected override void WndProc(ref Message m)
         {
             if(m.Msg==0x84){m.Result=-1;return;} // HTTRANSPARENT: this is a passive preview.
@@ -206,7 +216,7 @@ internal sealed partial class Browser
         }
         protected override void Dispose(bool disposing)
         {
-            if(disposing){_animation.Dispose();_image?.Dispose();}
+            if(disposing){_shadow.Dispose();_animation.Dispose();_image?.Dispose();}
             base.Dispose(disposing);
         }
     }

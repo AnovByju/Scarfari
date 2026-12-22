@@ -53,7 +53,7 @@ internal sealed partial class StartSurface : Panel
     private (int Closed,int Opened,double Progress)? _sidebarFavorites;
     internal void SetSidebarFavoritesMotion(int closed,int opened,double progress,bool enabled)
     {
-        var next=enabled && !_options.Visible && !SystemInformation.HighContrast && closed>0 && opened>0
+        var next=enabled && !Editing && !EditorAnimating && !SystemInformation.HighContrast && closed>0 && opened>0
             ? ((int Closed,int Opened,double Progress)?)(closed,opened,Math.Clamp(progress,0,1)) : null;
         if(_sidebarFavorites==next)return;
         bool modeChanged=_sidebarFavorites.HasValue!=next.HasValue;
@@ -116,7 +116,7 @@ internal sealed partial class StartSurface : Panel
 
     internal Button Edit => _edit;
     internal Button Favorite(int index) => _tiles[index];
-    internal bool Editing => _options.Visible;
+    internal bool Editing => _editorOpen;
     private int Px(int size) => LogicalToDeviceUnits(size);
     private bool Dark => Appearance == HomeAppearance.Dark;
     internal bool PlainLight => Dark && _editorPalette is {Light:true} && !SystemInformation.HighContrast;
@@ -166,15 +166,8 @@ internal sealed partial class StartSurface : Panel
         }).ToArray();
         _edit = new HomeButton(this,-1,"Edit");
         _edit.Click += (_,_) => {
-            if (Editing) CloseEditor();
-            else {
-                _options.Visible = true;
-                _options.BringToFront();
-                RevealSelectedSwatch();
-                PerformLayout();
-                Invalidate();
-                _favorites.Focus();
-            }
+            if (Editing) CloseEditor(animate:true);
+            else OpenEditor(animate:true);
         };
         Controls.Add(_edit);
         _edit.BringToFront();
@@ -370,6 +363,31 @@ internal sealed partial class StartSurface : Panel
     private sealed class StartEditorPanel(StartSurface owner) : Panel
     {
         private Bitmap? _surface,_shadow;
+        private bool _captureWeak;
+        private Point SceneLocation=>owner._editorPreparing?owner.EditorLayoutLocation:Location;
+        internal Bitmap CaptureMotionFrame(bool weak)
+        {
+            _captureWeak=weak;
+            _surface?.Dispose();_surface=null;
+            var frame=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            try{
+                DrawToBitmap(frame,ClientRectangle);
+                // WM_PRINT can lose wallpaper GDI raster writes. Paint
+                // visible swatches onto the opaque snapshot directly.
+                using var g=Graphics.FromImage(frame);
+                foreach(var swatch in Controls.OfType<WallpaperSwatch>()){
+                    if(!swatch.Visible || !swatch.Bounds.IntersectsWith(ClientRectangle))continue;
+                    var state=g.Save();
+                    g.SetClip(swatch.Bounds);
+                    g.TranslateTransform(swatch.Left,swatch.Top);
+                    swatch.PaintSnapshot(g);
+                    g.Restore(state);
+                }
+                return frame;
+            }
+            catch{frame.Dispose();throw;}
+            finally{_captureWeak=false;_surface?.Dispose();_surface=null;}
+        }
         private GlassBackdrop? _popupScene;
         private (int WidthBand,int HeightBand,int ContentOffset,HomeAppearance Art,int Revision,bool Favorites,bool Privacy) _popupSceneKey;
         internal void ResetPopupScene()
@@ -402,7 +420,7 @@ internal sealed partial class StartSurface : Panel
             var key=(ClientSize,DeviceDpi);
             if(_shadow is null || _shadowKey!=key){
                 _shadow?.Dispose();
-                _shadow=PopupShadow.CreateRounded(ClientSize,OutlineRadius,DeviceDpi,PopupShadow.Strength);
+                _shadow=PopupShadow.CreateRounded(ClientSize,OutlineRadius,DeviceDpi);
                 _shadowKey=key;
             }
             int pad=PopupShadow.PaddingFor(DeviceDpi);
@@ -437,7 +455,7 @@ internal sealed partial class StartSurface : Panel
             if(bounds.Width<4 || bounds.Height<4)return;
             var palette=owner.EditorPalette;
             var frame=owner._wallpaperFrame;
-            var key=(ClientSize,Location,AutoScrollPosition,frame,owner.Appearance,palette,SystemInformation.HighContrast,PopupMaterial.AllowsTransparency,StartWallpaper.Revision,owner._offset,owner._favorites.Checked,owner._privacy.Checked);
+            var key=(ClientSize,SceneLocation,AutoScrollPosition,frame,owner.Appearance,palette,SystemInformation.HighContrast,PopupMaterial.AllowsTransparency,StartWallpaper.Revision,owner._offset,owner._favorites.Checked,owner._privacy.Checked);
             if(_surface is null || _key!=key){
                 _surface?.Dispose();
                 _surface=new Bitmap(Width,Height);
@@ -452,10 +470,14 @@ internal sealed partial class StartSurface : Panel
             var backdrop=GetPopupScene();
             using var shape=SafariSearchPopup.Round(bounds,OutlineRadius);
             PopupMaterial.PaintWebMenuFrost(g,shape,bounds,palette,drawUnderlay: canvas=>{
-                if(backdrop is not null){backdrop.PaintAt(canvas,Location,owner.ClientRectangle);return;}
+                                if(backdrop is not null){
+                    if(_captureWeak)backdrop.PaintDownloadsBase(canvas,SceneLocation);
+                    else backdrop.PaintDownloadsFrost(canvas,SceneLocation);
+                    return;
+                }
                 if(owner.Dark)return;
                 var source=frame.Width<=0 ? owner.ClientRectangle : frame;
-                source.Offset(-Left,-Top);
+                source.Offset(-SceneLocation.X,-SceneLocation.Y);
                 StartWallpaper.PaintSoftWindow(canvas,source,ClientRectangle,owner.Appearance,forPopup:true);
             },startScene:backdrop is not null);
             PopupMaterial.Separator(g,palette,LogicalToDeviceUnits(12),Width-LogicalToDeviceUnits(12),
@@ -490,10 +512,11 @@ internal sealed partial class StartSurface : Panel
             MouseEnter+=(_,_)=>{_hover=true;Invalidate();};MouseLeave+=(_,_)=>{_hover=false;Invalidate();};
             GotFocus+=(_,_)=>Invalidate();LostFocus+=(_,_)=>Invalidate();
         }
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnPaint(PaintEventArgs e)=>PaintTile(e.Graphics,false);
+        internal void PaintSnapshot(Graphics g)=>PaintTile(g,true);
+        private void PaintTile(Graphics g,bool snapshot)
         {
             if(Width<6 || Height<6)return;
-            var g=e.Graphics;
             if(Parent is StartEditorPanel panel)panel.PaintSurface(g,Location);
             var rect=Rectangle.Inflate(ClientRectangle,-2,-2);
             using var path=SafariSearchPopup.Round(rect,LogicalToDeviceUnits(6));
@@ -506,7 +529,8 @@ internal sealed partial class StartSurface : Panel
             else if(Mode==HomeAppearance.Custom && !StartWallpaper.HasCustom) {
                 using var face=new SolidBrush(ChromePalette.Mix(_owner.EditorPalette.Face,_owner.EditorPalette.Ink,.07f));
                 g.FillPath(face,path);
-            } else StartWallpaper.PaintStart(g,rect,rect,Mode);
+            } else if(snapshot) StartWallpaper.Paint(g,rect,rect,Mode);
+            else StartWallpaper.PaintStart(g,rect,rect,Mode);
             g.Restore(state);
             var colors=_owner.EditorPalette;
             bool selected=Mode==_owner.Appearance;
@@ -734,18 +758,19 @@ internal sealed partial class StartSurface : Panel
         }
     }
 
-    internal void CloseEditor()
+    internal void CloseEditor(bool animate=false)
     {
-        if (!_options.Visible) return;
-        _options.Visible = false;
-        _options.ResetPopupScene();
-        Invalidate();
-        _edit.Focus();
+        if(!Editing && !EditorAnimating)return;
+        if(animate && CanAnimateEditor && Editing){
+            _editorOpen=false;
+            if(BeginEditorMotion(false)){_edit.Focus();return;}
+        }
+        SnapEditor(false);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData == Keys.Escape && Editing) { CloseEditor(); return true; }
+        if (keyData == Keys.Escape && Editing) { CloseEditor(animate:true); return true; }
         if(Editing && _background.Checked && keyData is Keys.Left or Keys.Right &&
             (_custom.Focused||_papers.Any(p=>p.Focused)||_wallpaperPrevious.Focused||_wallpaperNext.Focused)) {
             int direction=keyData==Keys.Left?-1:1;
@@ -773,7 +798,7 @@ internal sealed partial class StartSurface : Panel
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        CloseEditor();
+        CloseEditor(animate:true);
         if(e.Button==MouseButtons.Left && _limit>0 && e.X>=Width-Px(16)){
             var thumb=ScrollThumb;
             _scrollGrab=thumb.Contains(e.Location)?e.Y-thumb.Top:thumb.Height/2;
@@ -816,7 +841,7 @@ internal sealed partial class StartSurface : Panel
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
-        if (_placing || _papers is null || Width < 1 || Height < 1) return;
+        if (_placing || _editorMotionPlacing || _papers is null || Width < 1 || Height < 1) return;
         _placing = true;
         try {
             var grid=GetFavoriteGrid(Width);
@@ -850,7 +875,8 @@ internal sealed partial class StartSurface : Panel
             int fullHeight=Px(showError?280:gallery?249:185);
             int w=Math.Max(1,Math.Min(Px(284),Width-Px(20)));
             int h=Math.Max(1,Math.Min(fullHeight,_edit.Top-Px(10)));
-            _options.SetBounds(_edit.Right-w,Math.Max(0,_edit.Top-h-Px(7)),w,h);
+            _editorLayoutBounds=new Rectangle(_edit.Right-w,Math.Max(0,_edit.Top-h-Px(7)),w,h);
+            _options.Bounds=_editorPreparing?new Rectangle(Width+Px(32),_editorLayoutBounds.Y,w,h):_editorLayoutBounds;
             _options.AutoScrollMinSize=new Size(0,fullHeight);
             int inner=Math.Max(1,w-Px(24)-(h<fullHeight?SystemInformation.VerticalScrollBarWidth:0));
             int y=_options.AutoScrollPosition.Y;
@@ -932,7 +958,7 @@ internal sealed partial class StartSurface : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         PaintScene(e);
-        if(Editing) _options.PaintShadow(e.Graphics);
+        if(EditorAnimating) _editorMotionView?.PaintShadow(e.Graphics); else if(_options.Visible) _options.PaintShadow(e.Graphics);
     }
 
     private void PaintScene(PaintEventArgs e)
@@ -1462,6 +1488,13 @@ internal sealed partial class StartSurface : Panel
 
     internal bool CheckEditor(Func<bool>? verifySolid=null)
     {
+        if(!CheckEditorAnimationForFixture())return false;
+        _editorSnapForFixture=true;
+        try{return CheckEditorControls(verifySolid);}
+        finally{_editorSnapForFixture=false;}
+    }
+    private bool CheckEditorControls(Func<bool>? verifySolid)
+    {
         _edit.PerformClick();
         ScrollGallery(-_wallpaperIndex);
         if (!Editing || !CheckOptionsGeometry() || !CheckNativeGalleryScrollbar() || !CheckCustomWallpaper() || !CheckSections()) return false;
@@ -1482,6 +1515,7 @@ internal sealed partial class StartSurface : Panel
     protected override void Dispose(bool disposing)
     {
         if (disposing) {
+            DisposeEditorMotion();
             _startTexture?.Dispose();
             _wallpaperTooltips.Dispose();
             _heading.Font.Dispose();

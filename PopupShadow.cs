@@ -5,69 +5,80 @@ using System.Runtime.InteropServices;
 // A popup's shadow is independent of its glass, input region and activation.
 internal sealed class PopupShadow : NativeWindow, IDisposable
 {
-    internal const float Strength=.91f;
-    internal static int Alpha(int baseline)=>(int)Math.Round(baseline*Strength);
+    internal static ToolbarShadowValues Values=>ToolbarShadowValues.Default;
     internal bool IsShowingForCheck => Handle!=0 && IsWindowVisible(Handle);
     private Rectangle _lastBounds;
     private int _lastDpi;
+    private byte _lastAlpha;
     private GraphicsPath? _lastOutline;
     private nint _owner;
 
-    internal static int PaddingFor(int dpi)=>Math.Max(5,(int)Math.Round(8*dpi/96f));
+    internal static int PaddingFor(int dpi)=>ToolbarShadowRenderer.Pad(Values,dpi);
 
-    // Signed distance yields one continuous penumbra, not several outlined bands.
-    // The glass silhouette itself is not darkened, including on a layered HWND.
-    internal static Bitmap CreateRounded(Size size,int radius,int dpi,float strength=1)
+    // Same SDF and opacity mask as every toolbar capsule. Larger popovers
+    // keep their actual corner radius; no extra opacity multiplier.
+    internal static Bitmap CreateRounded(Size size,int radius,int dpi)=>
+        ToolbarShadowRenderer.Create(size,dpi,Values,radius);
+
+    // The Downloads beak is not a rounded rectangle. Draw the same directional
+    // smoothstep penumbra around the path, overwriting rather than stacking alpha.
+    internal static Bitmap CreateOutline(Size size,GraphicsPath outline,int dpi)
     {
+        var values=Values;
         int pad=PaddingFor(dpi);
         var raster=new Bitmap(size.Width+2*pad,size.Height+2*pad,PixelFormat.Format32bppPArgb);
-        float scale=dpi/96f;
-        float hw=size.Width/2f,hh=size.Height/2f;
-        radius=Math.Min(radius,(int)Math.Min(hw,hh));
-        float extent=5.0f*scale,shift=1.7f*scale;
-        var data=raster.LockBits(new Rectangle(Point.Empty,raster.Size),ImageLockMode.WriteOnly,raster.PixelFormat);
-        try {
-            byte[] row=new byte[raster.Width*4];
-            for(int y=0;y<raster.Height;y++){
-                float fy=y+.5f-pad-hh;
-                for (int x=0;x<raster.Width;x++){
-                    float fx=x+.5f-pad-hw;
-                    float edge=Distance(fx,fy);
-                    float drop=Math.Clamp((Distance(fx,fy-shift)+shift*.45f)/extent,0,1);
-                    float coverage=Math.Clamp(edge+.5f,0,1);
-                    float falloff=1-drop*drop*(3-2*drop);
-                    row[x*4+3]=(byte)Math.Round(30*strength*coverage*falloff);
-                }
-                Marshal.Copy(row,0,data.Scan0+y*data.Stride,row.Length);
-            }
-        } finally { raster.UnlockBits(data); }
-        return raster;
-
-        float Distance(float x,float y){
-            float u=Math.Abs(x)-hw+radius,v=Math.Abs(y)-hh+radius;
-            float a=Math.Max(0,u),b=Math.Max(0,v);
-            return Math.Min(Math.Max(u,v),0)+MathF.Sqrt(a*a+b*b)-radius;
+        using var g=Graphics.FromImage(raster);
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.CompositingMode=CompositingMode.SourceCopy;
+        g.TranslateTransform(pad,pad);
+        float extent=values.Spread*dpi/96f;
+        float peak=255*values.Opacity/100f;
+        double angle=values.Direction*Math.PI/180;
+        using var shift=new Matrix();
+        shift.Translate((float)Math.Cos(angle)*extent*.62f,(float)Math.Sin(angle)*extent*.62f);
+        using var cast=(GraphicsPath)outline.Clone();
+        cast.Transform(shift);
+        int steps=Math.Max(1,(int)Math.Ceiling(extent*2));
+        for(int i=steps;i>=1;i--){
+            float t=(i-.5f)/steps;
+            int opacity=(int)Math.Round(peak*(1-t*t*(3-2*t)));
+            using var band=new Pen(Color.FromArgb(opacity,0,0,0),extent*2*i/steps){LineJoin=LineJoin.Round};
+            g.DrawPath(band,cast);
         }
+        using(var fill=new SolidBrush(Color.FromArgb((int)Math.Round(peak),0,0,0)))g.FillPath(fill,cast);
+        // Do not darken the translucent popup face.
+        g.FillPath(Brushes.Transparent,outline);
+        return raster;
     }
 
     internal static bool CheckRoundedFalloffForFixture()
     {
-        var size=new Size(160,80);
-        int pad=PaddingFor(96), bottom=pad+size.Height, mid=pad+size.Width/2;
-        using var raster=CreateRounded(size,10,96,Strength);
+        var size=new Size(160,80);int dpi=96;
+        int pad=PaddingFor(dpi),bottom=pad+size.Height,mid=pad+size.Width/2;
+        using var raster=CreateRounded(size,10,dpi);
+        using var toolbar=ToolbarShadowRenderer.Create(size,dpi,ToolbarShadowValues.Default,10);
         var alpha=Enumerable.Range(bottom,pad).Select(y=>(int)raster.GetPixel(mid,y).A).ToArray();
-        return raster.GetPixel(mid,bottom-1).A==0 && alpha[1]>0 && alpha[^1]==0 &&
-            alpha.Skip(1).Zip(alpha.Skip(2)).All(pair=>pair.First>=pair.Second) &&
-            alpha.Distinct().Count()>=4;
+        if(Values!=new ToolbarShadowValues(6,3,90) || raster.Size!=toolbar.Size ||
+            raster.GetPixel(mid,bottom-1).A!=0 || alpha.Max()>8 || alpha[1]==0 || alpha[^1]!=0 ||
+            !alpha.Zip(alpha.Skip(1)).All(pair=>pair.First>=pair.Second) ||
+            alpha.Distinct().Count()<4 ||
+            alpha[1]<=raster.GetPixel(mid,pad-2).A)return false;
+        for(int y=0;y<raster.Height;y+=3)for(int x=0;x<raster.Width;x+=3)
+            if(raster.GetPixel(x,y)!=toolbar.GetPixel(x,y))return false;
+        using var outline=SafariSearchPopup.Round(new Rectangle(Point.Empty,size),10);
+        using var shaped=CreateOutline(size,outline,dpi);
+        return shaped.GetPixel(mid,pad+size.Height/2).A==0 &&
+            shaped.GetPixel(mid,bottom+1).A>shaped.GetPixel(mid,pad-2).A &&
+            shaped.GetPixel(mid,bottom+1).A<=8;
     }
-
-    internal void Show(Control popup, GraphicsPath outline,int? roundedRadius=null)
+    internal void Show(Control popup, GraphicsPath outline,int? roundedRadius=null,double visibility=1,Rectangle? visibleBounds=null)
     {
-        if (SystemInformation.HighContrast || !popup.Visible || !popup.IsHandleCreated ||
+        if (visibility<=0 || SystemInformation.HighContrast || !popup.Visible || !popup.IsHandleCreated ||
             popup.Width<6 || popup.Height<6) { Hide();return; }
-        var anchor=popup.RectangleToScreen(popup.ClientRectangle);
+        var anchor=popup.RectangleToScreen(visibleBounds??popup.ClientRectangle);
         int dpi=popup.DeviceDpi;
-        if (Handle!=0 && _owner==popup.Handle && anchor==_lastBounds && dpi==_lastDpi &&
+        byte alpha=(byte)Math.Clamp((int)Math.Round(255*visibility),0,255);
+        if (Handle!=0 && _owner==popup.Handle && anchor==_lastBounds && dpi==_lastDpi && alpha==_lastAlpha &&
             _lastOutline is {} prior && prior.PathPoints.SequenceEqual(outline.PathPoints) &&
             prior.PathTypes.SequenceEqual(outline.PathTypes)) return;
         if (Handle!=0 && _owner!=popup.Handle) Hide();
@@ -79,23 +90,7 @@ internal sealed class PopupShadow : NativeWindow, IDisposable
 
         int pad=PaddingFor(dpi);
         Size extent=new(anchor.Width+2*pad,anchor.Height+2*pad);
-        using var bitmap=roundedRadius is int radius?CreateRounded(anchor.Size,radius,dpi):
-            new Bitmap(extent.Width,extent.Height,PixelFormat.Format32bppPArgb);
-        if(roundedRadius is null) using (var canvas=Graphics.FromImage(bitmap)) {
-            canvas.SmoothingMode=SmoothingMode.AntiAlias;
-            canvas.TranslateTransform(pad,pad);
-            int steps=Math.Max(3,(int)Math.Round(4*dpi/96f));
-            using var shift=new Matrix();
-            shift.Translate(0,(float)Math.Round(2*dpi/96f));
-            using var cast=(GraphicsPath)outline.Clone();
-            cast.Transform(shift);
-            for (int i=steps;i>=1;i--) {
-                using var band=new Pen(Color.FromArgb(i==1?22:11,0,0,0),i*2) { LineJoin=LineJoin.Round };
-                canvas.DrawPath(band,cast);
-            }
-            canvas.CompositingMode=CompositingMode.SourceCopy;
-            canvas.FillPath(Brushes.Transparent,outline);
-        }
+        using var bitmap=roundedRadius is int radius?CreateRounded(anchor.Size,radius,dpi):CreateOutline(anchor.Size,outline,dpi);
 
         nint dc=CreateCompatibleDC(0);
         if (dc==0) {Hide();return;}
@@ -116,10 +111,10 @@ internal sealed class PopupShadow : NativeWindow, IDisposable
                 }
             } finally { bitmap.UnlockBits(data); }
             Point position=new(anchor.Left-pad,anchor.Top-pad), source=Point.Empty;
-            var blend=new Blend { Opacity=(byte)Alpha(255), AlphaFormat=1 };
+            var blend=new Blend { Opacity=alpha, AlphaFormat=1 };
             drawn=UpdateLayeredWindow(Handle,0,ref position,ref extent,dc,ref source,0,ref blend,2);
             if (!drawn) return;
-            _lastBounds=anchor;_lastDpi=dpi;
+            _lastBounds=anchor;_lastDpi=dpi;_lastAlpha=alpha;
             _lastOutline?.Dispose();_lastOutline=(GraphicsPath)outline.Clone();
             ShowWindow(Handle,4); // SW_SHOWNOACTIVATE
         } finally {

@@ -14,6 +14,15 @@ internal sealed class AddressField : TextBox
         try { Undo(); _redo=!redo; }
         finally { _undoCommand=false; }
     }
+    // Native edit stays live throughout the slide, including the caret, IME,
+    // selection, clipboard and keyboard. Keep the cue visible while focused.
+    [DllImport("user32.dll",EntryPoint="SendMessageW",CharSet=CharSet.Unicode)]
+    private static extern nint SetCueBanner(nint handle,uint message,nint wParam,string text);
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        SetCueBanner(Handle,0x1501,1,PlaceholderText);
+    }
     protected override void OnTextChanged(EventArgs e)
     {
         if(!_undoCommand)_redo=false;

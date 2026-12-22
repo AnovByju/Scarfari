@@ -23,7 +23,7 @@ internal sealed class ToolbarShadowRenderer : IDisposable
         _settings=values;
     }
     internal bool Enabled=>_settings.Spread>0 && _settings.Opacity>0 && !SystemInformation.HighContrast;
-    private static int Pad(ToolbarShadowValues v,int dpi)=>Math.Max(2,(int)Math.Ceiling(v.Spread*dpi/96f*1.8f)+2);
+    internal static int Pad(ToolbarShadowValues v,int dpi)=>Math.Max(2,(int)Math.Ceiling(v.Spread*dpi/96f*1.8f)+2);
     internal void Paint(Graphics g,RectangleF capsule,int dpi,int radiusPixels=-1)
     {
         if(!Enabled || capsule.Width<4 || capsule.Height<4)return;
@@ -38,7 +38,7 @@ internal sealed class ToolbarShadowRenderer : IDisposable
         }
         g.DrawImageUnscaled(mask,box.Left-pad,box.Top-pad);
     }
-    private static Bitmap Create(Size size,int dpi,ToolbarShadowValues v,int radiusPixels=-1)
+    internal static Bitmap Create(Size size,int dpi,ToolbarShadowValues v,int radiusPixels=-1)
     {
         int pad=Pad(v,dpi),w=size.Width+2*pad,h=size.Height+2*pad;
         var image=new Bitmap(w,h,PixelFormat.Format32bppPArgb);

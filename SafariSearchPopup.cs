@@ -8,6 +8,7 @@ internal sealed class SafariSearchPopup : Control
     private Font? _caption, _heading, _symbol;
     private Item[] _items=[];
     private readonly AnimationPulse _motion=new();
+    private readonly PopupShadow _shadow=new();
     private long _start;
     private double _fromHeight,_targetHeight,_velocity,_duration;
     internal bool Closing=>_motion.Enabled && _targetHeight==0;
@@ -116,7 +117,7 @@ internal sealed class SafariSearchPopup : Control
         if(_layout.Count==0) { Dismiss();return; }
         Visible=true;
         PopupMaterial.SetNativeOpacity(Handle,PopupMaterial.WebsiteOpacity(art is null,_palette.Light));
-        BringToFront();Invalidate();
+        BringToFront();UpdateShadow();Invalidate();
     }
     internal void AppendSearchSuggestions(IEnumerable<Item> suggestions)
     {
@@ -233,7 +234,7 @@ internal sealed class SafariSearchPopup : Control
         if(Height>=tall || _shown!=Height || _motion.Enabled)return false;
         Dismiss(true);
         ApplyProgress(1);
-        return !Visible && !_motion.Enabled;
+        return !Visible && !_motion.Enabled && !_shadow.IsShowingForCheck;
     }
     private void SetClip(int h)
     {
@@ -242,8 +243,27 @@ internal sealed class SafariSearchPopup : Control
         _clipWidth=Width;
         _shown=h;
         using var shape=Round(new Rectangle(0,0,Width,h),Px(20));
-        var old=Region; Region=new Region(shape); old?.Dispose();
+        var old=Region; Region=new Region(shape); old?.Dispose();UpdateShadow();
     }
+    private void UpdateShadow()
+    {
+        if(!Visible || !IsHandleCreated || _shown<6 || Width<6){_shadow.Dispose();return;}
+        var shown=new Rectangle(0,0,Width,Math.Min(Height,_shown));
+        using var shape=Round(shown,Px(20));
+        _shadow.Show(this,shape,Px(20),visibleBounds:shown);
+    }
+    protected override void OnLocationChanged(EventArgs e){base.OnLocationChanged(e);if(_shadow is not null)UpdateShadow();}
+    protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(_shadow is not null)UpdateShadow();}
+    private Control? _shadowParent;
+    protected override void OnParentChanged(EventArgs e)
+    {
+        if(_shadowParent is not null)_shadowParent.Move-=ParentMoved;
+        base.OnParentChanged(e);
+        _shadowParent=Parent;
+        if(_shadowParent is not null)_shadowParent.Move+=ParentMoved;
+        if(_shadow is not null)UpdateShadow();
+    }
+    private void ParentMoved(object? sender,EventArgs e)=>UpdateShadow();
     internal void Dismiss(bool animate=false)
     {
         _selected=_hover=-1;
@@ -335,5 +355,5 @@ internal sealed class SafariSearchPopup : Control
         result.AddArc(rect.Right-d,rect.Bottom-d,d,d,0,90);result.AddArc(rect.Left,rect.Bottom-d,d,d,90,90);result.CloseFigure();
         return result;
     }
-    protected override void Dispose(bool disposing){if(disposing){_motion.Dispose();_glass?.Dispose();_symbol?.Dispose();_caption?.Dispose();_heading?.Dispose();}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){if(_shadowParent is not null)_shadowParent.Move-=ParentMoved;_shadow.Dispose();_motion.Dispose();_glass?.Dispose();_symbol?.Dispose();_caption?.Dispose();_heading?.Dispose();}base.Dispose(disposing);}
 }

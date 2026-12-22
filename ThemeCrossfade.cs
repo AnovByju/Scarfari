@@ -35,34 +35,68 @@ internal static class ThemeCrossfade
     internal static float TabToolbarPhase(double elapsed)=>GlassMotion.EaseInOut((float)Math.Clamp(elapsed/TabToolbarMs,0,1));
     internal static void Change(bool animate,Action apply,params Control[] surfaces) =>
         ChangeCore(animate,apply,null,surfaces);
-    internal static void ChangeTabToolbar(bool animate,Action apply,Control toolbar) =>
-        ChangeCore(animate,apply,TabToolbarPhase,toolbar);
-    private static void ChangeCore(bool animate,Action apply,Func<double,float>? transition,params Control[] surfaces)
+    internal static void ChangeTabToolbar(bool animate,Action apply,Func<bool> materialChanged,params Control[] chrome) =>
+        ChangeCore(animate,apply,TabToolbarPhase,chrome,materialChanged);
+    private static void ChangeCore(bool animate,Action apply,Func<double,float>? transition,
+        Control[] surfaces,Func<bool>? materialChanged=null)
     {
         if(!animate || !GlassMotion.Enabled){apply();return;}
         var taken=new List<(Control surface,Bitmap before)>();
+        var created=new List<BlendSurface>();
+        bool retargeted=false;
+        BlendSurface? toolbarGuard=null;
+        bool started=false;
         try{
             foreach(var surface in surfaces.Distinct()){
                 if(!surface.Visible || surface.IsDisposed || surface.Disposing || !surface.IsHandleCreated ||
                     surface.Width<8 || surface.Height<8 || (long)surface.Width*surface.Height>1_400_000)continue;
                 if(Active.TryGetValue(surface,out var existing)){
                     var current=existing.Snapshot();
+                    retargeted=true;
                     existing.Dispose();
                     taken.Add((surface,current));
                 } else if(Capture(surface) is {} scene) taken.Add((surface,scene));
             }
+            // Enabling/disabling the native Back HWND can synchronously paint
+            // its new palette before the rest of the chrome is presented.
+            // Hold the outgoing toolbar frame *before* mutation, then reuse
+            // that same cover for the existing crossfade. The rail is unchanged.
+            if(materialChanged!=null && taken.FirstOrDefault(t=>ReferenceEquals(t.surface,surfaces[0])) is {surface:{Parent:not null} toolbar,before:{} frame}){
+                toolbarGuard=new BlendSurface(toolbar,new Bitmap(frame),new Bitmap(frame),
+                    transition:transition,sibling:true);
+                Active.Add(toolbar,toolbarGuard);
+                toolbarGuard.Attach();
+                toolbarGuard.Update();
+            }
             apply();
+            if(materialChanged!=null && !retargeted && !materialChanged())return;
+            // Capture the final capsule only for material transitions.
+            // Same-theme switches keep their independent selection spring.
+            if(materialChanged!=null)
+                foreach(var (surface,_) in taken)
+                    if(surface is SafariTabStrip strip)strip.SettleSelectionForChromeBlend();
             foreach(var (surface,before) in taken){
                 if(surface.IsDisposed || surface.Disposing || !surface.Visible || surface.ClientSize!=before.Size)continue;
                 using var after=Capture(surface);
                 if(after is null || !Changed(before,after))continue;
-                var cover=new BlendSurface(surface,new Bitmap(before),new Bitmap(after),transition:transition);
-                Active.Add(surface,cover);
-                surface.Controls.Add(cover);
-                cover.BringToFront();
-                cover.Start();
+                if(toolbarGuard is {IsDisposed:false} guard && ReferenceEquals(surface,surfaces[0])){
+                    guard.SetTarget(new Bitmap(after));
+                    created.Add(guard);
+                }else{
+                    var cover=new BlendSurface(surface,new Bitmap(before),new Bitmap(after),transition:transition,
+                        sibling:materialChanged!=null);
+                    Active.Add(surface,cover);
+                    cover.Attach();
+                    created.Add(cover);
+                }
             }
+            // Begin both rows from a shared compositor-clock epoch.
+            long start=GlassMotion.Now;
+            foreach(var cover in created)cover.Start(start);
+            started=true;
         }finally{
+            if(toolbarGuard!=null && (!started || !created.Contains(toolbarGuard)))toolbarGuard.Dispose();
+            if(!started)foreach(var cover in created)cover.Dispose();
             foreach(var item in taken)item.before.Dispose();
         }
     }
@@ -145,20 +179,23 @@ internal static class ThemeCrossfade
     private sealed class BlendSurface : Control
     {
         private readonly Control _owner;
-        private readonly Bitmap _old,_new;
+        private readonly Bitmap _old;
+        private Bitmap _new;
         private readonly AnimationPulse _tick=new();
         private readonly ImageAttributes _attrs=new();
         private readonly ColorMatrix _matrix=new();
         private long _start;
         private float _progress;
         private bool _disposed;
-        internal BlendSurface(Control owner,Bitmap before,Bitmap after,Func<double,float>? transition=null,Action<float>? resize=null)
+        private readonly bool _sibling;
+        internal BlendSurface(Control owner,Bitmap before,Bitmap after,Func<double,float>? transition=null,Action<float>? resize=null,bool sibling=false)
         {
-            _owner=owner;_old=before;_new=after;
+            _owner=owner;_old=before;_new=after;_sibling=sibling && owner.Parent!=null;
             SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.Opaque,true);
             TabStop=false;
             AccessibleRole=AccessibleRole.None;
-            Bounds=owner.ClientRectangle;
+            Bounds=_sibling?owner.Bounds:owner.ClientRectangle;
+            if(_sibling)_owner.LocationChanged+=Cancel;
             if(resize==null)_owner.SizeChanged+=Cancel;
             else _owner.SizeChanged+=FitPane;
             _owner.VisibleChanged+=Cancel;
@@ -170,7 +207,15 @@ internal static class ThemeCrossfade
                 Invalidate();
             };
         }
-        internal void Start(){_start=GlassMotion.Now;_tick.Start();}
+        internal void Attach(){
+            // Do not put the cover inside the logical tab collection.
+            var host=_sibling?_owner.Parent!:_owner;
+            host.SuspendLayout();
+            try{host.Controls.Add(this);BringToFront();}
+            finally{host.ResumeLayout(false);}
+        }
+        internal void SetTarget(Bitmap after){_new.Dispose();_new=after;}
+        internal void Start(long? epoch=null){_start=epoch??GlassMotion.Now;_tick.Start();}
         private void FitPane(object? sender,EventArgs e)=>Bounds=_owner.ClientRectangle;
         private void Cancel(object? sender,EventArgs e)=>Dispose();
         protected override void WndProc(ref Message m)
@@ -184,6 +229,7 @@ internal static class ThemeCrossfade
         private void Draw(Graphics g)
         {
             g.DrawImageUnscaled(_old,0,0);
+            if(_progress<=0)return;
             _matrix.Matrix33=_progress;
             _attrs.SetColorMatrix(_matrix);
             g.DrawImage(_new,new Rectangle(Point.Empty,_new.Size),0,0,_new.Width,_new.Height,GraphicsUnit.Pixel,_attrs);
@@ -198,12 +244,41 @@ internal static class ThemeCrossfade
                 _disposed=true;
                 Active.Remove(_owner);
                 _owner.SizeChanged-=FitPane;_owner.SizeChanged-=Cancel;_owner.VisibleChanged-=Cancel;
+                _owner.LocationChanged-=Cancel;
                 _tick.Dispose();_attrs.Dispose();_old.Dispose();_new.Dispose();
             }
             base.Dispose(disposing);
         }
     }
 
+    internal static bool CheckTabChromeBlendForFixture(Control host){
+        using var top=new Panel{Bounds=new Rectangle(2,2,80,20),BackColor=Color.Black};
+        using var tabs=new Panel{Bounds=new Rectangle(2,22,80,20),BackColor=Color.Black};
+        host.Controls.Add(top);host.Controls.Add(tabs);
+        try{
+            ChangeTabToolbar(true,()=>{},()=>false,top,tabs);
+            if(PaneActive(top)||PaneActive(tabs))return false;
+            // The toolbar guard must already be visible during a synchronous
+            // native Back.Enabled repaint, not installed after the palette changes.
+            using var back=new Button{Bounds=new Rectangle(2,2,20,16),Text="<",Enabled=false};
+            top.Controls.Add(back);
+            bool protectedChange=false;
+            ChangeTabToolbar(true,()=>{
+                top.BackColor=Color.White;tabs.BackColor=Color.White;back.Enabled=true;
+                protectedChange=Active.TryGetValue(top,out var guard) && guard.Visible && guard.IsHandleCreated &&
+                    guard.Parent==host && host.Controls.GetChildIndex(guard)<host.Controls.GetChildIndex(top);
+                back.Update();
+            },()=>true,top,tabs);
+            if(!protectedChange || !Active.TryGetValue(top,out var a)||!Active.TryGetValue(tabs,out var b))return false;
+            if(a.Parent!=host || b.Parent!=host || top.Controls.Count!=1 || tabs.Controls.Count!=0)return false;
+            using(var first=a.Snapshot())if(first.GetPixel(60,10).ToArgb()!=Color.Black.ToArgb())return false;
+            ChangeTabToolbar(true,()=>{top.BackColor=Color.Black;tabs.BackColor=Color.Black;},()=>true,top,tabs);
+            return a.IsDisposed && b.IsDisposed;
+        }finally{
+            if(Active.TryGetValue(top,out var topCover))topCover.Dispose();
+            if(Active.TryGetValue(tabs,out var tabsCover))tabsCover.Dispose();
+        }
+    }
     internal static bool CheckFixture() => DurationMs==500 && Phase(0)==0 && Phase(500)==1 &&
         Phase(100) is >.24f and <.30f && Phase(300) is >.84f and <.87f &&
         Enumerable.Range(0,500).All(ms=>Phase(ms)<=Phase(ms+1)) &&

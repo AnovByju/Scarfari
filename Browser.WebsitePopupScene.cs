@@ -7,7 +7,7 @@ internal sealed partial class Browser
     private (PreviewIdentity Identity,string Position,long At)? _popupPosition;
     private bool _popupPositionPending;
     private const int PopupRasterAgeMs=4200;
-    private (Tab Tab,long At,Action<GlassBackdrop> Accept)? _popupDemand;
+    private (Tab Tab,long At,Action<GlassBackdrop> Accept,bool Downloads)? _popupDemand;
     private long _lastDemandCapture;
     private bool PopupDemandFor(Tab tab,long now)=>_popupDemand is {} demand && demand.Tab==tab &&
         now-demand.At<3700 && now-_lastDemandCapture>=2200;
@@ -40,7 +40,7 @@ internal sealed partial class Browser
                 var scene=_websitePopupScene=new(identity,source,frame,after,captured);
                 if(_popupDemand is {} demand && demand.Tab==identity.Tab && Environment.TickCount64-demand.At<3700) {
                     _popupDemand=null;
-                    DeliverPopupRaster(scene,demand.Accept);
+                    DeliverPopupRaster(scene,demand.Accept,demand.Downloads);
                 }
             }
         });
@@ -91,29 +91,29 @@ internal sealed partial class Browser
         });
     }
 
-    private void QueuePopupRaster(Action<GlassBackdrop> accept)
+    private void QueuePopupRaster(Action<GlassBackdrop> accept,bool downloadsMotion)
     {
         // A single request qualifies the ordinary idle path; never capture
         // from the click handler, native popup callback, or a renderer callback.
         if(DisplayedTab is {} tab && !HasPrivateTab(tab) && !_toolbar.Palette.Light && ActiveVideo is null)
-            _popupDemand=(tab,Environment.TickCount64,accept);
+            _popupDemand=(tab,Environment.TickCount64,accept,downloadsMotion);
     }
 
-    private void DeliverPopupRaster(WebsitePopupScene scene,Action<GlassBackdrop> accept)
+    private void DeliverPopupRaster(WebsitePopupScene scene,Action<GlassBackdrop> accept,bool downloadsMotion)
     {
         if(!PopupMaterial.AllowsTransparency || !ReferenceEquals(_websitePopupScene,scene) ||
             !CanUsePopupViewport(scene.Identity)||IsPopupSceneExpired(scene.At)||PopupViewport(scene.Identity.Tab)!=scene.Frame)return;
         var backdrop=GlassBackdrop.FromOwnedWebsite(scene.Source,scene.Frame,
             ()=>ReferenceEquals(_websitePopupScene,scene)&&CanUsePopupViewport(scene.Identity)&&
-                PopupViewport(scene.Identity.Tab)==scene.Frame&&!IsPopupSceneExpired(scene.At));
+                PopupViewport(scene.Identity.Tab)==scene.Frame&&!IsPopupSceneExpired(scene.At),downloadsMotion);
         accept(backdrop);
     }
 
-    internal void RequestWebsitePopupScene(Action<GlassBackdrop> accept,Func<bool>? stillOpen=null)
+    internal void RequestWebsitePopupScene(Action<GlassBackdrop> accept,Func<bool>? stillOpen=null,bool downloadsMotion=false)
     {
         if(!PopupMaterial.AllowsTransparency || DisplayedTab is not {} tab ||
             GetPreviewIdentity(tab) is not {} identity || !CanUsePopupViewport(identity)) {
-            RequestCachedWebsitePopupScene(accept);
+            RequestCachedWebsitePopupScene(accept,downloadsMotion);
             return;
         }
 
@@ -125,27 +125,27 @@ internal sealed partial class Browser
                 !CanUsePopupViewport(identity))return;
             var frame=PopupViewport(tab);
             if(frame.Width<32 || frame.Height<32 || (long)frame.Width*frame.Height>4_500_000) {
-                RequestCachedWebsitePopupScene(accept);
+                RequestCachedWebsitePopupScene(accept,downloadsMotion);
                 return;
             }
             using var raw=tab.CaptureResizeFrame();
             if(raw is null || !HasPaintedViewport(raw) || !CanUsePopupViewport(identity) ||
                 PopupViewport(tab)!=frame) {
-                RequestCachedWebsitePopupScene(accept);
+                RequestCachedWebsitePopupScene(accept,downloadsMotion);
                 return;
             }
             long captured=Environment.TickCount64;
             accept(GlassBackdrop.FromOwnedWebsite(raw,frame,()=>CanUsePopupViewport(identity)&&
-                PopupViewport(tab)==frame&&stillOpen?.Invoke()!=false&&!IsPopupSceneExpired(captured)));
+                PopupViewport(tab)==frame&&stillOpen?.Invoke()!=false&&!IsPopupSceneExpired(captured),downloadsMotion));
         }));
     }
 
-    private void RequestCachedWebsitePopupScene(Action<GlassBackdrop> accept)
+    private void RequestCachedWebsitePopupScene(Action<GlassBackdrop> accept,bool downloadsMotion)
     {
         ExpireWebsitePopupScene();
         if(!PopupMaterial.AllowsTransparency)return;
         if(_websitePopupScene is not {} scene || PopupViewport(scene.Identity.Tab)!=scene.Frame) {
-            QueuePopupRaster(accept);
+            QueuePopupRaster(accept,downloadsMotion);
             RequestPopupPageColors(accept);
             return;
         }
@@ -154,8 +154,8 @@ internal sealed partial class Browser
                 !CanUsePopupViewport(scene.Identity) || IsPopupSceneExpired(scene.At) ||
                 PopupViewport(scene.Identity.Tab)!=scene.Frame ||
                 !_tabPreviews.TryGetValue(scene.Identity.Tab,out var saved) || !ReferenceEquals(saved.Image,scene.Source))
-            { QueuePopupRaster(accept); RequestPopupPageColors(accept); return; }
-            DeliverPopupRaster(scene,accept);
+            { QueuePopupRaster(accept,downloadsMotion); RequestPopupPageColors(accept); return; }
+            DeliverPopupRaster(scene,accept,downloadsMotion);
         });
     }
 }

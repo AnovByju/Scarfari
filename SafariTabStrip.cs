@@ -140,6 +140,7 @@ internal sealed class SafariTabStrip : Panel
         ScrollTo(_offset + shift);
     }
 
+    internal void SettleSelectionForChromeBlend(){FinishSlide();Invalidate(true);}
     private void FinishSlide()
     {
         _slideStarted=0;

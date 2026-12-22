@@ -24,11 +24,16 @@ internal sealed partial class Browser
             menu.Close();
             var anchor=RectangleToScreen(new Rectangle(ClientSize.Width-95,9,25,23));
             _downloads?.Toggle(anchor);
-            await Task.Delay(GlassMotion.HoverMs+180);
-            bool downloads=_downloads is { HasNativeWebsiteOpacityForFixture:true, HasWebsiteRasterForFixture:true };
+            // The independent blur fade intentionally lasts longer now. Wait for
+            // completion, then assert that two real raster endpoints were used.
+            await Task.Delay(800);
+            bool nativeAlpha=_downloads?.HasNativeWebsiteOpacityForFixture==true;
+            bool actualRaster=_downloads?.HasWebsiteRasterForFixture==true;
+            bool animatedGlass=!GlassMotion.Enabled || _downloads?.HadGaussianEndpointsForFixture==true;
+            bool downloads=nativeAlpha && actualRaster && animatedGlass;
             if(downloads)_downloads?.Toggle(anchor);
             if(!search || !context || !downloads)
-                throw new InvalidOperationException($"search={search}, right-click={context}, downloads={downloads}");
+                throw new InvalidOperationException($"search={search}, right-click={context}, downloads={downloads}, nativeAlpha={nativeAlpha}, actualRaster={actualRaster}, twoGaussianEndpoints={animatedGlass}");
             FinishSmoke("PASS: The address dropdown, right-click menu and Downloads all retain native Windows compositing alpha and an actual blurred WebKit backdrop after animation.",0);
         } catch(Exception ex) { FinishSmoke("FAIL: live popup opacity: "+ex.Message,1); }
     }

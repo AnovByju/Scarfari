@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 internal sealed class GlassBackdrop : IDisposable
 {
     private readonly Bitmap _blurred;
+    private Bitmap? _downloadsGaussian,_downloadsBase;
     internal Rectangle Frame { get; }
     internal bool IsStartScene { get; private init; }
     private Func<bool>? _websiteValidity;
@@ -14,9 +15,9 @@ internal sealed class GlassBackdrop : IDisposable
     internal bool IsFreshWebsite => _websiteValidity?.Invoke()==true;
     internal bool HasOwnedPixels => IsStartScene || IsFreshWebsite;
     internal void SetPageColorValidity(Func<bool> validity) => _websiteValidity=validity;
-    internal static GlassBackdrop FromOwnedWebsite(Bitmap source,Rectangle frame,Func<bool> validity) =>
-        new(source,frame,startScene:false) { _websiteValidity=validity, IsWebsiteRaster=true };
-    internal GlassBackdrop(Bitmap source,Rectangle frame,bool startScene=true)
+    internal static GlassBackdrop FromOwnedWebsite(Bitmap source,Rectangle frame,Func<bool> validity,bool downloadsMotion=false) =>
+        new(source,frame,startScene:false,downloadsMotion:downloadsMotion) { _websiteValidity=validity, IsWebsiteRaster=true };
+    internal GlassBackdrop(Bitmap source,Rectangle frame,bool startScene=true,bool downloadsMotion=false)
     {
         Frame=frame;
         IsStartScene=startScene;
@@ -29,6 +30,21 @@ internal sealed class GlassBackdrop : IDisposable
             if (startScene) BlurPopupBackdrop(step);
             else BlurWebsiteGaussian(step);
             if(!startScene) LimitPopupHighlights(step);
+            // The Downloads reveal needs two visibly different, prefiltered
+            // textures. Keep no full-resolution page pixels. Ordinary website
+            // popups still retain only their existing single blurred texture.
+            if(startScene || downloadsMotion){
+                var fine=new Bitmap(Math.Clamp(source.Width/5,26,220),Math.Clamp(source.Height/5,19,150),PixelFormat.Format32bppArgb);
+                try{
+                    using(var g=Graphics.FromImage(fine)){
+                        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(source,new Rectangle(Point.Empty,fine.Size));
+                    }
+                    BlurWebsiteGaussian(fine,.70);
+                    if(!startScene)LimitPopupHighlights(fine);
+                    _downloadsBase=fine;
+                }catch{fine.Dispose();throw;}
+            }
             _blurred=step;
         } catch {step.Dispose();throw;}
     }
@@ -37,7 +53,7 @@ internal sealed class GlassBackdrop : IDisposable
         Frame=frame;
         _blurred=bitmap;
     }
-    internal GlassBackdrop CloneAt(Rectangle frame) => new((Bitmap)_blurred.Clone(),frame,(byte)0) { IsStartScene=IsStartScene };
+    internal GlassBackdrop CloneAt(Rectangle frame) => new((Bitmap)_blurred.Clone(),frame,(byte)0) { IsStartScene=IsStartScene,_downloadsBase=_downloadsBase is null?null:(Bitmap)_downloadsBase.Clone() };
     internal static GlassBackdrop? FromPageSwatches(Color[] samples,Rectangle frame)
     {
         if (samples.Length!=15 || frame.Width<1 || frame.Height<1) return null;
@@ -68,16 +84,16 @@ internal sealed class GlassBackdrop : IDisposable
         BlurOwnedBackdrop(small,radius:1,neighborWeight:neighbor,centerWeight:10000-2*neighbor);
     }
 
-    private static void BlurWebsiteGaussian(Bitmap small)
+    private static void BlurWebsiteGaussian(Bitmap small,double sigma=WebsiteGaussianSigma)
     {
         // True separable Gaussian on the backdrop texture only. Clamp borders
         // so blur never introduces a dark seam at the viewport's edges.
-        const int radius=5;
+        int radius=Math.Max(1,(int)Math.Ceiling(3*sigma));
         const int scale=16384;
         Span<double> kernel=stackalloc double[radius+1];
         double total=0;
         for(int i=0;i<=radius;i++){
-            kernel[i]=Math.Exp(-(i*i)/(2*WebsiteGaussianSigma*WebsiteGaussianSigma));
+            kernel[i]=Math.Exp(-(i*i)/(2*sigma*sigma));
             total+=i==0?kernel[i]:2*kernel[i];
         }
         Span<int> weight=stackalloc int[radius+1];
@@ -164,7 +180,26 @@ internal sealed class GlassBackdrop : IDisposable
     }
 
     internal void Paint(Graphics g,Point panelInOwner) { if(_websiteValidity is null || IsFreshWebsite)PaintAt(g,panelInOwner,Frame); }
-    internal void PaintAt(Graphics g,Point panelInOwner,Rectangle frame)
+    // Downloads opts into additional Gaussian frost. Cache only a blurred
+    // derivative of the small, already privacy-safe owned backdrop.
+    internal bool HasDownloadsBase=>_downloadsBase is not null && HasOwnedPixels;
+    internal void PaintDownloadsBase(Graphics g,Point panelInOwner)
+    {
+        if(HasOwnedPixels)PaintTexture(g,panelInOwner,Frame,_downloadsBase??_blurred);
+    }
+    internal void PaintDownloadsFrost(Graphics g,Point panelInOwner)
+    {
+        if(!HasOwnedPixels)return;
+        if(_downloadsGaussian is null){
+            var candidate=(Bitmap)_blurred.Clone();
+            try{BlurWebsiteGaussian(candidate,3.10);_downloadsGaussian=candidate;}
+            catch{candidate.Dispose();throw;}
+        }
+        PaintTexture(g,panelInOwner,Frame,_downloadsGaussian);
+    }
+    internal void PaintAt(Graphics g,Point panelInOwner,Rectangle frame)=>
+        PaintTexture(g,panelInOwner,frame,_blurred);
+    private static void PaintTexture(Graphics g,Point panelInOwner,Rectangle frame,Bitmap texture)
     {
         var r=frame;r.Offset(-panelInOwner.X,-panelInOwner.Y);
         if(r.Width<1||r.Height<1)return;
@@ -172,10 +207,29 @@ internal sealed class GlassBackdrop : IDisposable
         attrs.SetWrapMode(WrapMode.TileFlipXY);
         var state=g.Save();
         g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-        g.DrawImage(_blurred,r,0,0,_blurred.Width,_blurred.Height,GraphicsUnit.Pixel,attrs);
+        g.DrawImage(texture,r,0,0,texture.Width,texture.Height,GraphicsUnit.Pixel,attrs);
         g.Restore(state);
     }
-    public void Dispose()=>_blurred.Dispose();
+    internal static bool CheckDownloadsFrostForFixture()
+    {
+        using var original=new Bitmap(588,588,PixelFormat.Format32bppArgb);
+        using(var canvas=Graphics.FromImage(original)){
+            canvas.Clear(Color.Black);
+            canvas.FillRectangle(Brushes.White,270,0,48,original.Height);
+        }
+        using var glass=new GlassBackdrop(original,new Rectangle(Point.Empty,original.Size));
+        using var less=new Bitmap(original.Width,original.Height);
+        using var more=new Bitmap(original.Width,original.Height);
+        using(var canvas=Graphics.FromImage(less))glass.PaintDownloadsBase(canvas,Point.Empty);
+        using(var canvas=Graphics.FromImage(more))glass.PaintDownloadsFrost(canvas,Point.Empty);
+        int center=original.Width/2,y=original.Height/2;
+        // Additional Gaussian convolution broadens the visible light stripe
+        // and lowers its peak; pixel validity is not affected.
+        return less.GetPixel(center,y).R-more.GetPixel(center,y).R > 45 &&
+               more.GetPixel(center-55,y).R > less.GetPixel(center-55,y).R &&
+               glass._downloadsGaussian is not null && glass.HasDownloadsBase;
+    }
+    public void Dispose(){_downloadsBase?.Dispose();_downloadsBase=null;_downloadsGaussian?.Dispose();_downloadsGaussian=null;_blurred.Dispose();}
 }
 
 internal static class LiquidMaterial

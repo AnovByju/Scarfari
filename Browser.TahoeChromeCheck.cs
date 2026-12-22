@@ -22,6 +22,10 @@ internal sealed partial class Browser
             ThemeCrossfade.TabToolbarPhase(90)!=.5f || ThemeCrossfade.TabToolbarPhase(180)!=1)
             { Fail("All Tabs toolbar fade timing"); return; }
         if(!ThemeCrossfade.CheckFixture()) { Fail("recorded appearance fade curve and theme colors"); return; }
+        using(var fixture=new Panel{Bounds=new Rectangle(0,0,90,50)}){
+            Controls.Add(fixture);fixture.BringToFront();
+            if(!ThemeCrossfade.CheckTabChromeBlendForFixture(fixture)){Fail("synchronized tab chrome fade and retarget");return;}
+        }
         if(!WebsiteTopEdge.CheckFixture() || !WebsiteChromeFrost.CheckHeaderOnly()) { Fail("rendered white, gray or black top-edge sampling"); return; }
         if(!WebsiteChromeFrost.CheckCapsuleForFixture()) { Fail("website glass capsules and exact page edge"); return; }
         if(!GlassBackdrop.CheckPopupBlurScaleForFixture()) { Fail("popup blur coefficient"); return; }
@@ -35,7 +39,7 @@ internal sealed partial class Browser
         if (!Names(tab).SequenceEqual(["New Tab","Duplicate Tab","Add to Reading List","Reload Tab","Copy Link","Close Tab"])) { Fail("tab menu actions"); return; }
         var favorite=_home.Favorite(0).ContextMenuStrip;
         if (!Names(favorite).SequenceEqual(["Open Link","Open Link in New Tab","Copy Link","Rename","Delete"])) { Fail("favorite menu actions"); return; }
-        if (PopupShadow.Alpha(255)!=232 || !PopupShadow.CheckRoundedFalloffForFixture() || tab is not ScarfariContextMenu tabMenu) { Fail("popup shadow strength"); return; }
+        if (!PopupShadow.CheckRoundedFalloffForFixture() || tab is not ScarfariContextMenu tabMenu) { Fail("popup shadow strength"); return; }
         tabMenu.Show(first.Strip,new Point(8,8));
         bool menuShadow=tabMenu.Visible && tabMenu.HasShadowForCheck!=SystemInformation.HighContrast;
         tabMenu.Close();
@@ -58,6 +62,7 @@ internal sealed partial class Browser
         var anchor=RectangleToScreen(new Rectangle(ClientSize.Width-100,8,32,30));
         if (_downloads?.CheckEmptyForFixture(anchor)!=true) { Fail("Downloads empty state or Clear availability"); return; }
         if (_downloads?.CheckShadowForFixture(anchor) is {} shadowFailure) { Fail("Downloads shadow lifecycle: "+shadowFailure); return; }
+        if (_downloads?.CheckSpringForFixture(anchor,Path.ChangeExtension(_smoke!,".downloads-motion.png")) is {} motionFailure) { Fail("Downloads spring: "+motionFailure); return; }
         if (!CheckAddressMenu()) { Fail("shared address bar menu, input actions, site context or motion"); return; }
         if (!_home.CheckEditor()) { Fail("Start Page controls or wallpaper actions"); return; }
         if(!WebsiteFullscreenChanged(first,true)) { Fail("website fullscreen did not enter"); return; }
@@ -67,7 +72,7 @@ internal sealed partial class Browser
             _area.Top==0 && _area.Width==ClientSize.Width;
         bool restored=WebsiteFullscreenChanged(first,false) && !_fullscreen && _toolbar.Visible;
         if(!edgeGone || !restored){Fail("website fullscreen exposed a gray edge or failed to restore chrome");return;}
-        FinishSmoke("PASS: Safari Start Page geometry and materials, compact website menu geometry, hover, actions and Tahoe-style menus, tab actions, empty Downloads, Start Page editor controls, traffic-light geometry, measured appearance fade, rendered top-edge matching, opt-in Share, caption snap, drag restore, stable Sidekick row handles on tab switching, shared address menu, tab-hover card layout, borderless website fullscreen and chrome restore, real Start Page scene and 23 percent lower blur behind pop-ups, and no decorative top line, stronger frost, reduced shadow opacity and lifecycle for menus and Downloads.",0);
+        FinishSmoke("PASS: Safari Start Page geometry and materials, compact website menu geometry, hover, actions and Tahoe-style menus, tab actions, empty Downloads, Start Page editor controls, traffic-light geometry, measured appearance fade, rendered top-edge matching, opt-in Share, caption snap, drag restore, stable Sidekick row handles on tab switching, shared address menu, tab-hover card layout, borderless website fullscreen and chrome restore, real Start Page scene and 23 percent lower blur behind pop-ups, and no decorative top line, stronger frost, toolbar-matched shadow opacity and lifecycle for menus and Downloads.",0);
     }
     private bool CheckAddressCapsuleMaterial()
     {

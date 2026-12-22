@@ -132,7 +132,7 @@ internal sealed class SafariToolbar : Panel
         _address.Margin = Padding.Empty;
         _address.BackColor = Glass;
         _address.ForeColor = TextInk;
-        _address.Font = new Font("Segoe UI", 9.5F);
+        _address.Font = new Font("Segoe UI Semibold", 9.5F);
         _address.TextAlign = HorizontalAlignment.Left;
         _address.AccessibleName = "Search or enter website address";
         _address.TabStop = false;
@@ -150,20 +150,21 @@ internal sealed class SafariToolbar : Panel
         _field.Controls.Add(_address);
         _field.Controls.Add(_reload);
         _address.Visible = false;
-        _field.IdleMessage = () => _address.Visible || _address.Focused ? null : (_address.TextLength == 0 ? _address.PlaceholderText : _address.Text);
+        _field.IdleMessage = () => _address.Visible || _address.Focused ? null : IdleAddressText();
+        _field.FocusFrame=PlaceAddressContents;
         _field.Font = _address.Font;
         _field.GotFocus += (_, _) => FocusAddress(selectAll: true);
         _field.MouseDown += (_, _) => FocusAddress(selectAll: true);
-        _address.TextChanged += (_, _) => _field.Invalidate();
+        _address.TextChanged += (_, _) => {if(!_address.Focused)PlaceAddressContents();_field.Invalidate();};
         _address.VisibleChanged += (_, _) => _field.Invalidate(true);
-        _address.GotFocus += (_, _) => _field.AnimateFocus();
+        _address.GotFocus += (_, _) => _field.AnimateFocus(true);
         _address.LostFocus += (_, _) => {
             if (!_field.IsHandleCreated || _field.IsDisposed) return;
             _field.Invalidate(true);
             _field.BeginInvoke((Action)(() => {
                 if (_field.IsDisposed || _address.IsDisposed || _address.Focused) return;
                 _address.Visible = false;
-                _field.Invalidate(true);
+                _field.AnimateFocus(false);
             }));
         };
         SizeChanged += (_, _) => Place();
@@ -215,15 +216,38 @@ internal sealed class SafariToolbar : Panel
         size = Math.Min(size, Math.Max(Px(90), symmetrical));
         var x = Math.Clamp(center-size/2,l,Math.Max(l,r-size));
         _field.SetBounds(x,y,size,h);
-        _search.SetBounds(Px(2),Px(3),touch,h-Px(6));
         _reload.SetBounds(size-touch-Px(2),Px(3),touch,h-Px(6));
-        int textHeight = _address.PreferredHeight;
-        int textInset = touch + Px(2);
-        _field.LabelInset = textInset;
-        _address.SetBounds(textInset,(h-textHeight)/2,Math.Max(12,size-2*textInset),textHeight);
+        PlaceAddressContents();
 
         _field.Invalidate(true);
         Invalidate();
+    }
+    // Safarium reference: the magnifier and label travel together from the
+    // center to the leading edge while the capsule itself stays stationary.
+    private string IdleAddressText()=>_address.TextLength==0?_address.PlaceholderText:_address.Text;
+    private int _addressIdleLeft;
+    private void PlaceAddressContents()
+    {
+        if(_field is null || _search is null || _reload is null || _field.Width<1)return;
+        int touch=ControlPx(SlotWidth),h=_field.Height,size=_field.Width;
+        int inset=touch+Px(2);
+        int right=Math.Max(inset+12,_reload.Left);
+        if(!_address.Focused || _field.FocusPhase<=0){
+            int textWidth=Math.Min(Math.Max(0,right-inset),
+                TextRenderer.MeasureText(IdleAddressText(),_address.Font,Size.Empty,TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width);
+            _addressIdleLeft=Math.Clamp((size-textWidth)/2+(_pageAvailable?0:Px(6)),inset,Math.Max(inset,right-12));
+        }
+        int left=(int)Math.Round(_addressIdleLeft+(inset-_addressIdleLeft)*_field.FocusPhase);
+        left=Math.Clamp(left,inset,Math.Max(inset,right-12));
+        // Only the Start Page magnifier travels. The real page-menu button
+        // remains fixed and usable on websites.
+        int iconLeft=_pageAvailable?Px(2):Math.Max(Px(2),left-touch);
+        _search.SetBounds(iconLeft,Px(3),touch,Math.Max(1,h-Px(6)));
+        _field.LabelInset=inset;
+        _field.LabelLeft=left;
+        int textHeight=_address.PreferredHeight;
+        _address.SetBounds(left,(h-textHeight)/2,Math.Max(12,right-left),textHeight);
+        _field.Invalidate(true);
     }
     internal void ConfigureCustomization(Action customize,Action downloads)
     {
@@ -444,6 +468,7 @@ internal sealed class SafariToolbar : Panel
             _pageAvailable=shareable;
             _search.SetGlyph(shareable?"page":"search",shareable?"Page Menu":"Focus address bar");
             _tips.SetToolTip(_search,_search.AccessibleName);
+            PlaceAddressContents();
         }
         bool measured = double.IsFinite(progress) && progress > 0 && progress < 1;
         bool loading = measured || waitingForPage;
@@ -611,10 +636,31 @@ internal sealed class SafariToolbar : Panel
         new Point(_actions.Left+_actions.Width/2,_actions.Top+_actions.Height/2+LogicalToDeviceUnits(8))
     ];
 
+    private bool CheckAddressFocusGeometry()
+    {
+        if(_address.Focused || _field.Width<ControlPx(300))return true;
+        bool page=_pageAvailable;
+        double phase=_field.FocusPhase;
+        try {
+            _pageAvailable=false;
+            _field.SetFocusPhaseForFixture(0);
+            int center=_address.Left,iconCenter=_search.Left;
+            _field.SetFocusPhaseForFixture(.5);
+            int middle=_address.Left,iconMiddle=_search.Left;
+            _field.SetFocusPhaseForFixture(1);
+            int edge=_address.Left,iconEdge=_search.Left,edgeIconRight=_search.Right;
+            _field.SetFocusPhaseForFixture(.5);
+            if(_address.Left!=middle || _search.Left!=iconMiddle)return false;
+            if(Environment.GetEnvironmentVariable("SCARFARI_QA_SEARCH_FOCUS") is {Length:>0} report) File.WriteAllText(report,$"field={_field.Width}, center={center}, middle={middle}, edge={edge}, icon={iconCenter}/{iconMiddle}/{iconEdge}, right={_address.Right}/{_reload.Left}, font={_address.Font.FontFamily.Name}");
+            return center>=middle && middle>=edge && iconCenter>=iconMiddle && iconMiddle>=iconEdge &&
+                (center-edge<3 || center>middle && middle>edge) &&
+                edge>=edgeIconRight-2 && _address.Right<=_reload.Left+2 && _address.Font.FontFamily.Name.Contains("Semibold",StringComparison.OrdinalIgnoreCase);
+        } finally {_pageAvailable=page;_field.SetFocusPhaseForFixture(phase);}
+    }
     internal bool CheckAddressCapsuleForFixture()
     {
         if(SystemInformation.HighContrast)return true;
-        if(!ToolbarShadowRenderer.Check())return false;
+        if(!ToolbarShadowRenderer.Check() || !CheckAddressFocusGeometry())return false;
         var was=_field.IsEditing;
         try{
             foreach(bool light in new[]{false,true}){
@@ -770,6 +816,11 @@ internal sealed class SafariToolbar : Panel
         private int _backingWallpaper;
         private double _progress;
         private long _focusStart;
+        private double _focusFrom,_focusTarget,_focusVelocity,_focusVelocityFrom;
+        internal double FocusPhase {get;private set;}
+        internal Action? FocusFrame {get;set;}
+        internal int LabelLeft {get;set;}
+        private const double FocusDuration=180;
         private readonly AnimationPulse _focusMotion=new();
         internal Func<string?>? IdleMessage { get; set; }
         internal Func<bool>? IsEditing { get; set; }
@@ -784,9 +835,27 @@ internal sealed class SafariToolbar : Panel
         {
             SetStyle(ControlStyles.Selectable | ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
             DoubleBuffered = true;
-            _focusMotion.Tick+=(_,_)=> { Invalidate(true); if(GlassMotion.Elapsed(_focusStart)>=GlassMotion.OpenMs)_focusMotion.Stop(); };
+            _focusMotion.Tick+=(_,_)=>AdvanceFocus();
         }
-        internal void AnimateFocus() { _focusStart=GlassMotion.Now; if(GlassMotion.Enabled)_focusMotion.Start(); Invalidate(true); }
+        private void AdvanceFocus()
+        {
+            double elapsed=GlassMotion.Elapsed(_focusStart);
+            (FocusPhase,_focusVelocity)=GlassMotion.DampedSpring(_focusFrom,_focusTarget,_focusVelocityFrom,elapsed,FocusDuration);
+            FocusPhase=Math.Clamp(FocusPhase,0,1);
+            if(elapsed>=FocusDuration){FocusPhase=_focusTarget;_focusVelocity=0;_focusMotion.Stop();}
+            FocusFrame?.Invoke();Invalidate(true);
+        }
+        internal void SetFocusPhaseForFixture(double phase){FocusPhase=phase;FocusFrame?.Invoke();}
+        internal void AnimateFocus(bool editing)
+        {
+            double target=editing?1:0;
+            if(_focusMotion.Enabled && target==_focusTarget)return;
+            _focusFrom=FocusPhase;_focusTarget=target;_focusVelocityFrom=_focusVelocity;
+            _focusStart=GlassMotion.Now;
+            if(GlassMotion.Enabled && Math.Abs(FocusPhase-target)>.001)_focusMotion.Start();
+            else { _focusMotion.Stop();FocusPhase=target;_focusVelocity=0; }
+            FocusFrame?.Invoke();Invalidate(true);
+        }
         protected override void Dispose(bool disposing)
         {
             if(disposing){_focusMotion.Dispose();_backing?.Dispose();}
@@ -809,7 +878,7 @@ internal sealed class SafariToolbar : Panel
         {
             string? message=IdleMessage?.Invoke();
             if(string.IsNullOrEmpty(message))return;
-            var label=Rectangle.Inflate(ClientRectangle,-LabelInset,-3);
+            var label=new Rectangle(LabelLeft,3,Math.Max(0,Width-LabelInset-LabelLeft),Math.Max(0,Height-6));
             if(label.Width<1 || label.Height<1)return;
             var palette=(Parent as SafariToolbar)?.Palette ?? ChromePalette.Default;
             var color=SystemInformation.HighContrast?SystemColors.WindowText:
@@ -822,7 +891,7 @@ internal sealed class SafariToolbar : Panel
             g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             using var brush=new SolidBrush(color);
             using var format=new StringFormat {
-                Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,
+                Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center,
                 Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap
             };
             g.DrawString(message,Font,brush,label,format);
@@ -875,13 +944,22 @@ internal sealed class SafariToolbar : Panel
                     using var face=new SolidBrush(LiquidMaterial.FieldFace(colors));
                     g.FillPath(face,silhouette);
                     float outer=owner?.SafariStartGlass==true?2.5f:2f;
-                    float phase=_focusMotion.Enabled?GlassMotion.EaseInOut(GlassMotion.Progress(_focusStart,GlassMotion.OpenMs)):1;
-                    LiquidMaterial.Rim(g,silhouette,bounds,colors,focused:true,focusWidth:1.5f+(outer-1.5f)*phase,neutral:true);
+                    float phase=_focusMotion.Enabled?(float)FocusPhase:1;
+                    if(!SystemInformation.HighContrast && phase<1){
+                        LiquidMaterial.Rim(g,silhouette,bounds,colors,neutral:true);
+                        using var ring=new Pen(Color.FromArgb((int)Math.Round(255*phase),LiquidMaterial.Accent(colors.Light)),1.5f+(outer-1.5f)*phase);
+                        g.DrawPath(ring,silhouette);
+                    }else LiquidMaterial.Rim(g,silhouette,bounds,colors,focused:true,focusWidth:outer,neutral:true);
                 }
             }else{
                 PaintLens(g,ClientRectangle,false,owner?._refraction.Texture(Bounds),colors,
                     safariGlass:owner?.SafariStartGlass==true,siteMaterial:owner?.UsesSiteMaterial==true,mirrorLower:true);
-
+                if(_focusMotion.Enabled && FocusPhase>0 && !SystemInformation.HighContrast){
+                    var bounds=Rectangle.Inflate(ClientRectangle,-2,-2);
+                    using var shape=CapsulePath(bounds);
+                    using var ring=new Pen(Color.FromArgb((int)Math.Round(255*FocusPhase),LiquidMaterial.Accent(colors.Light)),2f);
+                    g.DrawPath(ring,shape);
+                }
             }
             if (_progress > 0) {
                 int inset = Math.Max(12, Height / 2);

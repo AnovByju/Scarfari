@@ -54,13 +54,39 @@ internal static class GlassMotion
         }
         return (target+displacement,speed);
     }
-    // Analytic critically damped motion. Keep the configured duration, preserve
-    // signed velocity at a reversal, and settle exactly at the endpoint.
+    // The reference's panel is a full-width translation, with the content
+    // edge and toolbar sharing one progress value. Approximate the measured
+    // 30 Hz samples with monotone cubic segments (zero velocity at each end).
+    internal const int SidebarOpenMs=300, SidebarCloseMs=280;
+    private static readonly double[] SidebarOpenSamples=[0,.11,.39,.59,.76,.87,.93,.967,.99,1];
+    private static readonly double[] SidebarCloseSamples=[0,.07,.34,.59,.733,.85,.92,.98,1];
+    internal static double SidebarDuration(bool opening,double distance)=>
+        Math.Max(100,(opening?SidebarOpenMs:SidebarCloseMs)*Math.Abs(distance));
     internal static (double Position,double Velocity) SidebarSpring(double from,double target,double velocity,double elapsed,double duration)
     {
-        var (position,speed)=DampedSpring(from,target,velocity,elapsed,duration);
-        if(position<0 || position>1)return (Math.Clamp(position,0,1),0);
-        return (position,speed);
+        if(duration<=0 || elapsed>=duration)return(target,0);
+        if(elapsed<=0)return(from,velocity);
+        // Reversal carries the signed instantaneous velocity and never
+        // teleports to a new keyframe or restarts from an endpoint.
+        if(Math.Abs(velocity)>.000001){
+            var (p,v)=DampedSpring(from,target,velocity,elapsed,duration);
+            return p<0 || p>1?(Math.Clamp(p,0,1),0):(p,v);
+        }
+        var samples=target>from?SidebarOpenSamples:SidebarCloseSamples;
+        int n=samples.Length-1;
+        double sample=elapsed/duration*n;
+        int i=Math.Min(n-1,(int)sample);
+        double t=sample-i, t2=t*t,t3=t2*t;
+        double a=samples[i],b=samples[i+1];
+        double Tangent(int j){
+            if(j==0 || j==n)return 0;
+            double l=samples[j]-samples[j-1],r=samples[j+1]-samples[j];
+            return l<=0 || r<=0?0:2*l*r/(l+r);
+        }
+        double ma=Tangent(i),mb=Tangent(i+1);
+        double phase=(2*t3-3*t2+1)*a+(t3-2*t2+t)*ma+(-2*t3+3*t2)*b+(t3-t2)*mb;
+        double slope=(6*t2-6*t)*a+(3*t2-4*t+1)*ma+(-6*t2+6*t)*b+(3*t2-2*t)*mb;
+        return (from+(target-from)*Math.Clamp(phase,0,1),(target-from)*slope*n/duration);
     }
     internal static float Scale(float level) => 1+Math.Min(level,1)*.043f-Math.Max(0,level-1)*.13f;
     internal static int RevealHeight(int height,int min,float phase) => Math.Min(height,Math.Max(min,(int)Math.Round(height*phase)));
@@ -73,6 +99,8 @@ internal static class GlassMotion
                 Math.Abs(EaseIn(t)+EaseOut(1-t)-1)>.00001f)return false;
         }
         if(EaseInOut(.01f)>.001f || EaseInOut(.99f)<.999f || Feedback(.55f,0,0)!=.55f || Feedback(.55f,0,1)!=0)return false;
+        if(Math.Abs(SidebarSpring(0,1,0,100,SidebarOpenMs).Position-.59)>.02 ||
+            Math.Abs(SidebarSpring(1,0,0,140,SidebarCloseMs).Position-.267)>.02)return false;
         double prior=0;
         for(int i=0;i<=260;i++){
             var (p,v)=SidebarSpring(0,1,0,i,260);
