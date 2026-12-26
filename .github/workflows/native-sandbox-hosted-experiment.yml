@@ -21,4 +21,15 @@ jobs:
           dotnet-version: 8.0.428
       - name: Compile patched upstream WebKit and run isolated Scarfari fixture
         shell: pwsh
-        run: ./Tests/Build-NativeSandboxHosted.ps1
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'scarfari-native-build.log'
+          # Keep verbose native build output local to the disposable runner.
+          # The previous 625k-line log exceeded the connector's retrieval capacity.
+          & pwsh -NoProfile -NonInteractive -File ./Tests/Build-NativeSandboxHosted.ps1 *> $log
+          $result = $LASTEXITCODE
+          Write-Output "Native build exit code: $result"
+          Write-Output "Selected build milestones and diagnostics:"
+          Select-String -LiteralPath $log -Pattern 'Native baseline:|Free space after source:|SHA256=|Resolved native |Free after configure:|Native object compile completed|Hosted pinned upstream|fatal error|error C[0-9]+|error LNK[0-9]+|CMake Error|error:|FAILED:|failed, exit=|Exception:' | Select-Object -Last 120 | ForEach-Object { Write-Output ("build: " + $_.Line.Substring(0,[Math]::Min($_.Line.Length,1200))) }
+          Write-Output "Last 160 lines:"
+          Get-Content -LiteralPath $log -Tail 160 | ForEach-Object { Write-Output ("build: " + $_.Substring(0,[Math]::Min($_.Length,1200))) }
+          exit $result
