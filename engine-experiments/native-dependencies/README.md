@@ -31,3 +31,35 @@ Exercise HTTPS/TLS, HTTP/2 and HTTP/3, proxy authentication, downloads and
 uploads in a controlled fixture. Do not mix existing DLLs or ship this
 overlay before a successful build and tests. A direct vcpkg manifest review
 does not establish the actual package closure or any shipped binary version.
+
+## Further confirmed baseline updates (not yet built)
+
+The baseline registry still selects Brotli 1.2.0, Expat 2.9.0, and libjxl
+0.12.0. Upstream releases contain subsequent security fixes. Stage only
+these three additional ports, copied without source modification from
+[Microsoft vcpkg revision 41536654189961b6bf8ff603207f7efc2cf98ca3](https://github.com/microsoft/vcpkg/tree/41536654189961b6bf8ff603207f7efc2cf98ca3/ports).
+The default registry baseline and WebKit-specific port variants remain
+unchanged; the overlay selects these updated package definitions. The
+port license is retained in MICROSOFT-VCPKG-PORT-LICENSE.txt.
+
+| Dependency | Old baseline | Updated overlay | Primary advisory or release |
+| --- | --- | --- | --- |
+| Brotli | 1.2.0 | 1.2.1 | [CVE-2026-111497 fix](https://github.com/google/brotli/releases/tag/v1.2.1) |
+| Expat | 2.9.0 | 2.11.0 | [Upstream 2.11.0 security release](https://github.com/libexpat/libexpat/releases/tag/R_2_11_0) |
+| libjxl | 0.12.0 | 0.13.0 | [Upstream 0.13.0 security release](https://github.com/libjxl/libjxl/releases/tag/v0.13.0) |
+| libpng | 1.6.59 | unchanged for this advisory | [GHSA-qvg3-h654-xq3j fixed in 1.6.59](https://github.com/pnggroup/libpng/security/advisories/GHSA-qvg3-h654-xq3j) |
+
+All three replacement source archives downloaded from their official project
+repositories matched the SHA-512 in the exact pinned Microsoft portfiles.
+The versions, licenses and source references are in the overlay manifests.
+The upgraded ports have not yet been built with the older WebKit registry
+closure; require successful resolution, actual binary version validation,
+WebKit compile, image/decompression/parser regressions and license checks.
+Do not substitute binary DLLs from unrelated toolchains.
+
+The adjacent direct-baseline JSON inventories 20 declared default feature
+dependencies, all matched against the exact registry manifests. It remains
+a starting point only: transitive libraries, separately built Skia/ANGLE,
+native video dependencies, specific binary hashes and source obligations
+still need review. Four direct port manifests lack explicit license metadata;
+review their original license files rather than inferring permission.

@@ -113,6 +113,18 @@ if(!(Test-Path (Join-Path $build 'build.ninja'))){throw 'Expected Ninja build fi
 $installedCurlVersion=Join-Path $build 'vcpkg_installed/x64-windows-webkit/share/curl/version'
 if(!(Test-Path -LiteralPath $installedCurlVersion) -or (Get-Content -LiteralPath $installedCurlVersion -Raw).Trim() -ne '8.24.0'){throw 'Resolved native curl must be the verified 8.24.0 overlay.'}
 Write-Output 'Resolved native curl 8.24.0 overlay.'
+$installedStatus=Join-Path $build 'vcpkg_installed/vcpkg/status'
+if(!(Test-Path -LiteralPath $installedStatus)){throw 'Missing vcpkg resolved package status'}
+$records=(Get-Content -LiteralPath $installedStatus -Raw) -split '(?:\r?\n){2,}'
+$expected=@{brotli='1.2.1';expat='2.11.0';libjxl='0.13.0'}
+foreach($pkg in $expected.Keys){
+    $nameRegex='(?m)^Package: '+[regex]::Escape($pkg)+'\s*$'
+    $versionRegex='(?m)^Version: '+[regex]::Escape($expected[$pkg])+'(?:#[0-9]+)?\s*$'
+    $target=@($records|Where-Object {$_ -match $nameRegex -and $_ -match '(?m)^Architecture: x64-windows-webkit\s*$' -and $_ -match '(?m)^Status: install ok installed\s*$'})
+    if(!$target -or @($target|Where-Object {$_ -match $versionRegex}).Count -ne $target.Count){throw "Resolved native $pkg does not match $($expected[$pkg]) overlay"}
+    Write-Output "Resolved native $pkg $($expected[$pkg]) overlay."
+}
+
 Write-Output "Free after configure: $(FreeGiB) GiB"
 # Start with actual patched native translation units, when separately addressable.
 # If unified compilation is enabled, locate generated files that include them.
