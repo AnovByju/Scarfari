@@ -32,6 +32,9 @@ function DirectoryContents([string]$path,[string]$rel,[string]$id){
 Line '<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">'
 Line '<Package Name="Scarfari v1 RC2" Manufacturer="Anov Byju" Version="1.0.0" UpgradeCode="1f116a30-35ec-49e6-82b5-557346d52306" Scope="perUser" InstallerVersion="500">'
 Line '<MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Scarfari is already installed."/>'
+# Preserve the user's selected per-user install path across maintenance and upgrades.
+Line '<Property Id="PREVIOUSINSTALLFOLDER" Secure="yes"><RegistrySearch Id="RememberScarfariInstallFolder" Root="HKCU" Key="Software\Scarfari\Installer" Name="InstallFolder" Type="raw"/></Property>'
+Line '<SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSINSTALLFOLDER]" Before="CostInitialize" Sequence="both" Condition="PREVIOUSINSTALLFOLDER AND NOT INSTALLFOLDER"/>'
 Line '<MediaTemplate EmbedCab="yes" CompressionLevel="low"/>'
 Line '<Icon Id="ScarfariIcon" SourceFile="Scarfari.exe"/>'
 Line '<Property Id="ARPPRODUCTICON" Value="ScarfariIcon"/>'
@@ -39,6 +42,7 @@ Line '<Property Id="ARPURLINFOABOUT" Value="https://github.com/AnovByju/Scarfari
 Line '<StandardDirectory Id="LocalAppDataFolder"><Directory Id="ProgramsDir" Name="Programs"><Directory Id="INSTALLFOLDER" Name="Scarfari">'
 DirectoryContents $Payload '' 'INSTALLFOLDER'
 Line '<Component Id="BrowserRegistration" Guid="*">'
+Line '<RegistryValue Root="HKCU" Key="Software\Scarfari\Installer" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]"/>'
 Line '<RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="Scarfari" Type="string" Value="Software\Scarfari\Capabilities" KeyPath="yes"/>'
 Line '<RegistryValue Root="HKCU" Key="Software\Scarfari\Capabilities" Name="ApplicationName" Type="string" Value="Scarfari"/>'
 Line '<RegistryValue Root="HKCU" Key="Software\Scarfari\Capabilities" Name="ApplicationDescription" Type="string" Value="WebKit browser for Windows"/>'

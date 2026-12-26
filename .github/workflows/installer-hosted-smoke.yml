@@ -1,0 +1,24 @@
+name: Windows installer mechanism smoke
+on:
+  push:
+    branches: [release/installer-hosted-smoke]
+permissions:
+  contents: read
+concurrency:
+  group: installer-hosted-smoke
+  cancel-in-progress: true
+jobs:
+  installer-smoke:
+    if: github.repository == 'AnovByju/Scarfari'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: 8.0.428
+      - name: Build and test real WiX installer generator with synthetic payload
+        shell: pwsh
+        run: ./Tests/Test-InstallerMechanismHosted.ps1
