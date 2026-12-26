@@ -1,19 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <ApplicationManifest>Scarfari.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/Brand/Scarfari.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms><Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings><PlatformTarget>x64</PlatformTarget>
-    <AssemblyName>Scarfari</AssemblyName><Version>0.1.0-preview</Version>
+    <AssemblyName>Scarfari</AssemblyName><Version>1.0.0-rc.2</Version>
+    <Deterministic>true</Deterministic><PathMap>$(MSBuildProjectDirectory)=/_/Scarfari</PathMap>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType><DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="TestResults/**/*.cs;runtime/**/*.cs" />
     <None Update="Filters/*.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Compile Remove="Browser.AdGuardFixture.cs" />
+    <Compile Remove="src/Testing/Browser.AdGuardFixture.cs" />
     <EmbeddedResource Include="Filters/Scarfari.YouTubeAdFilter.js" LogicalName="Scarfari.YouTubeAdFilter.js" />
     <None Include="TestResults/webkit-native-build/adguard-injected-bundle/ScarfariAdGuardBundle.dll"
       Condition="Exists('TestResults/webkit-native-build/adguard-injected-bundle/ScarfariAdGuardBundle.dll')"
       Link="ScarfariAdGuardBundle.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Assets/FileIcons/icon-map.json" LogicalName="Scarfari.FileIcons.IconMap" />
+    <EmbeddedResource Include="Assets/FileIcons/png-2x/*.png" LogicalName="Scarfari.FileIcons.%(Filename).png" />
     <EmbeddedResource Include="Assets/WebsiteIcons/*.png" LogicalName="Scarfari.WebsiteIcons.%(Filename).png" />
     <EmbeddedResource Include="Assets/FavoriteIcons/*.png" LogicalName="Scarfari.FavoriteIcons.%(Filename).png" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2651.64" />

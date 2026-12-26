@@ -1,0 +1,172 @@
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -982,6 +982,123 @@
+     return true;
+ }
+ 
++#if PLATFORM(WIN)
++// A dedicated per-player PCM gate lives inside the speaker branch, downstream
++// of playbin's own stream-volume logic. Some Windows playbin3 sink transitions
++// retain the mute property but do not actually mute decoded audio.
++static constexpr const char* scarfariAudioGateName = "scarfari-output-mute-gate";
++static constexpr const char* scarfariAudioGateKey = "scarfari-output-mute-element";
++
++static void setScarfariOutputMute(GstElement* pipeline, GstElement* sink, bool muted)
++{
++    GstElement* cachedGate = pipeline ? GST_ELEMENT(g_object_get_data(G_OBJECT(pipeline), scarfariAudioGateKey)) : nullptr;
++    if (cachedGate) {
++        g_object_set(cachedGate, "mute", static_cast<gboolean>(muted), nullptr);
++        return;
++    }
++    if (!sink || !GST_IS_BIN(sink))
++        return;
++    GRefPtr gate = adoptGRef(gst_bin_get_by_name(GST_BIN(sink), scarfariAudioGateName));
++    if (!gate)
++        return;
++    g_object_set(gate.get(), "mute", static_cast<gboolean>(muted), nullptr);
++    if (pipeline)
++        g_object_set_data_full(G_OBJECT(pipeline), scarfariAudioGateKey, gst_object_ref(gate.get()), gst_object_unref);
++}
++
++// Enabled only in the isolated QA fixture. Measure the PCM reaching the
++// speaker sink instead of trusting the HTML flag or playbin property.
++// This creates no recording, only a numerical peak and requested mute bit.
++static GstPadProbeReturn scarfariOutputPCMProbe(GstPad* pad, GstPadProbeInfo* info, gpointer)
++{
++    const char* path = g_getenv("SCARFARI_QA_AUDIO_PCM_LOG");
++    if (!path || !*path)
++        return GST_PAD_PROBE_OK;
++    auto* buffer = gst_pad_probe_info_get_buffer(info);
++    if (!buffer || !gst_buffer_get_size(buffer))
++        return GST_PAD_PROBE_OK;
++    GRefPtr gate = adoptGRef(gst_pad_get_parent_element(pad));
++    GRefPtr caps = adoptGRef(gst_pad_get_current_caps(pad));
++    if (!gate || !caps || gst_caps_is_empty(caps.get()))
++        return GST_PAD_PROBE_OK;
++    const char* format = gst_structure_get_string(gst_caps_get_structure(caps.get(), 0), "format");
++    if (!format)
++        return GST_PAD_PROBE_OK;
++    gboolean mute = FALSE;
++    g_object_get(gate.get(), "mute", &mute, nullptr);
++    GstMapInfo mapped;
++    if (!gst_buffer_map(buffer, &mapped, GST_MAP_READ))
++        return GST_PAD_PROBE_OK;
++    double peak = 0;
++    bool supported = true;
++    if (g_str_equal(format, "F32LE")) {
++        for (size_t i = 0; i + sizeof(float) <= mapped.size; i += sizeof(float)) {
++            float sample;
++            memcpy(&sample, mapped.data + i, sizeof(sample));
++            if (std::isfinite(sample))
++                peak = std::max(peak, static_cast<double>(std::abs(sample)));
++        }
++    } else if (g_str_equal(format, "F64LE")) {
++        for (size_t i = 0; i + sizeof(double) <= mapped.size; i += sizeof(double)) {
++            double sample;
++            memcpy(&sample, mapped.data + i, sizeof(sample));
++            if (std::isfinite(sample))
++                peak = std::max(peak, std::abs(sample));
++        }
++    } else if (g_str_equal(format, "S16LE")) {
++        for (size_t i = 0; i + sizeof(int16_t) <= mapped.size; i += sizeof(int16_t)) {
++            int16_t sample;
++            memcpy(&sample, mapped.data + i, sizeof(sample));
++            peak = std::max(peak, std::abs(static_cast<double>(sample)) / 32768.0);
++        }
++    } else if (g_str_equal(format, "S32LE")) {
++        for (size_t i = 0; i + sizeof(int32_t) <= mapped.size; i += sizeof(int32_t)) {
++            int32_t sample;
++            memcpy(&sample, mapped.data + i, sizeof(sample));
++            peak = std::max(peak, std::abs(static_cast<double>(sample)) / 2147483648.0);
++        }
++    } else
++        supported = false;
++    gst_buffer_unmap(buffer, &mapped);
++    if (auto* file = fopen(path, "a")) {
++        fprintf(file, "gate=%p mute=%d format=%s supported=%d peak=%.9f pts=%llu\n", static_cast<void*>(gate.get()), mute, format, supported, peak, static_cast<unsigned long long>(GST_BUFFER_PTS(buffer)));
++        fclose(file);
++    }
++    return GST_PAD_PROBE_OK;
++}
++
++static GstElement* wrapScarfariAudioGate(GstElement* audioSink, bool muted)
++{
++    auto* gate = gst_element_factory_make("volume", scarfariAudioGateName);
++    auto* bin = gst_bin_new("scarfari-speaker-branch");
++    if (!gate || !bin) {
++        if (gate)
++            gst_object_unref(gate);
++        if (bin)
++            gst_object_unref(bin);
++        return audioSink;
++    }
++    // Take a backup reference so the original sink survives any link failure.
++    GRefPtr originalSink = audioSink;
++    gst_bin_add_many(GST_BIN(bin), gate, audioSink, nullptr);
++    GRefPtr pad = adoptGRef(gst_element_get_static_pad(gate, "sink"));
++    if (!pad || !gst_element_link(gate, audioSink) || !gst_element_add_pad(bin, gst_ghost_pad_new("sink", pad.get()))) {
++        gst_bin_remove(GST_BIN(bin), audioSink);
++        gst_object_unref(bin);
++        return originalSink.leakRef();
++    }
++    // The gate's software volume is fixed at unity: the browser's normal
++    // volume slider remains on playbin, this only enforces mute.
++    g_object_set(gate, "volume", 1.0, "mute", static_cast<gboolean>(muted), nullptr);
++    if (g_getenv("SCARFARI_QA_AUDIO_PCM_LOG")) {
++        GRefPtr output = adoptGRef(gst_element_get_static_pad(gate, "src"));
++        if (output)
++            gst_pad_add_probe(output.get(), GST_PAD_PROBE_TYPE_BUFFER, scarfariOutputPCMProbe, nullptr, nullptr);
++    }
++    return bin;
++}
++#endif
++
+ void MediaPlayerPrivateGStreamer::updatePlaybackRate()
+ {
+     if (isMediaStreamPlayer() || !m_isChangingRate)
+@@ -997,6 +1114,9 @@
+         mute |= player->muted();
+ #endif
+ 
++#if PLATFORM(WIN)
++    setScarfariOutputMute(m_pipeline.get(), m_audioSink.get(), mute);
++#endif
+     GST_INFO_OBJECT(pipeline(), mute ? "Need to mute audio" : "Do not need to mute audio");
+ 
+     if (m_lastPlaybackRate != m_playbackRate) {
+@@ -1864,6 +1984,9 @@
+     if (!audioSink)
+         return nullptr;
+ 
++#if PLATFORM(WIN)
++    audioSink = wrapScarfariAudioGate(audioSink, player->muted());
++#endif
+ #if ENABLE(WEB_AUDIO)
+     GstElement* audioSinkBin = gst_bin_new("audio-sink");
+     ensureAudioSourceProvider();
+@@ -2378,6 +2501,7 @@
+     // received the value, so apply the effective mute even on equal requests.
+     m_isMuted = shouldMute;
+     shouldMute |= m_playbackRate <= 0 || (!m_shouldPreservePitch && (m_playbackRate < 0.8 || m_playbackRate > 2));
++    setScarfariOutputMute(m_pipeline.get(), m_audioSink.get(), shouldMute);
+ #else
+     if (shouldMute == isMuted())
+         return;
+@@ -2413,6 +2537,7 @@
+     bool requestedMute = player->muted();
+     bool effectiveMute = requestedMute || m_playbackRate <= 0 || (!m_shouldPreservePitch && (m_playbackRate < 0.8 || m_playbackRate > 2));
+     m_isMuted = requestedMute;
++    setScarfariOutputMute(m_pipeline.get(), m_audioSink.get(), effectiveMute);
+     if (isMuted != effectiveMute) {
+         GST_INFO_OBJECT(pipeline(), "Restoring requested mute after backend change: %s", boolForPrinting(effectiveMute));
+         g_object_set(streamVolume, "mute", static_cast<gboolean>(effectiveMute), nullptr);
+@@ -4025,6 +4150,9 @@
+         m_audioSink = createAudioSink();
+ 
+     g_object_set(m_pipeline.get(), "audio-sink", m_audioSink.get(), "video-sink", createVideoSink(), nullptr);
++#if PLATFORM(WIN)
++    setScarfariOutputMute(m_pipeline.get(), m_audioSink.get(), player->muted());
++#endif
+     installAudioSinkLoopProbe();
+ 
+     setPlaybackFlags(isMediaStream);

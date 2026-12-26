@@ -1,33 +1,38 @@
 # Scarfari
 
-Scarfari is an experimental native Windows browser inspired by Safari's interface. Its C#/.NET 8 Windows Forms shell uses the Windows WebKit port for normal web pages, including native YouTube playback in the optimized experimental engine.
+An experimental WebKit Windows browser created by Anov Byju, with the help of Robot. This source snapshot accompanies the local v1.0.0 RC1 installer. It is not a security-cleared stable release.
 
-## Features
+## Layout
+- src/App — application and default-browser activation.
+- src/Browser — browser behavior and native WebKit integration.
+- src/Chrome — Safari-inspired window, toolbar, menus, tabs and animations.
+- src/Input — input, shortcuts and gestures.
+- src/Settings — preferences and settings UI.
+- src/StartPage — start page, wallpapers and favorites.
+- src/Downloads — save sheets and download handling.
+- src/Media — playback, fullscreen and picture-in-picture.
+- src/PrivacyAndSecurity — browser profiles, filtering, permission and privacy policy.
+- src/Testing, Tests — regression and test tools.
+- Assets, Filters, Native, engine-experiments — original resources, filters, native bundle and experimental engine source patches.
+- Installer — WiX generator; build artifacts are separate.
+- Licenses — collected native/managed dependency license texts. See THIRD_PARTY_NOTICES.md.
+- docs/reports — historical reports; their observations apply to their original builds.
 
-- Adaptive Glass Look V4 across the toolbar, tab bar, traffic lights, Sidekick, All Tabs overview, and Settings.
-- A native Start Page with customizable Favorites, Suggestions, Recently Closed Tabs, Reading List, wallpaper choices, and optional Privacy Report.
-- Tab previews, navigation gestures and shortcuts, persistent regular profiles and separate private browsing.
-- Smart Search, website settings, Reader View, per-site zoom, downloads, and experimental AdGuard content blocking.
-- Spring-motion and Settings pane transition fixes from the verified animation merge.
+## Build
+Run from this directory on Windows x64 with the .NET 8 SDK:
+    dotnet restore Scarfari.csproj --locked-mode
+    dotnet build Scarfari.csproj -c Release --no-restore
 
-This is a development preview, not a security-reviewed daily-use browser. Some Safari features (including iCloud sync and extensions) are not implemented. Third-party website behavior and video support depend on the native engine, codecs, and hardware.
+The managed source compiles without local WebKit binaries. To run the full app, stage a compatible engine and dependencies as described in ENGINE.md and engine-experiments/gstreamer-mse/README.md. The baseline upstream CI archive is not interchangeable with the patched native runtime used by RC1. Run.ps1 is the developer entry point. The MSI generator expects a prepared self-contained app/runtime payload, not the source folder alone.
 
-## Build (Windows x64)
+The installer offers Settings > General > Make Default Browser and registers HTTP/HTTPS capabilities without changing user defaults. The release candidate uses the normal Windows Default Apps consent flow.
 
-Prerequisites: .NET 8 SDK, Visual C++ x64 runtime, matching WebKit Windows runtime and dependencies.
+See docs/QUALITY_GATES.md and THIRD_PARTY_NOTICES.md for release blockers. Nothing here establishes that the native binaries have been fully security-reviewed or that all redistribution rights have been resolved.
 
-    dotnet build Scarfari.csproj -c Release
+## License
 
-The source builds without redistributing proprietary runtimes. See [ENGINE.md](ENGINE.md) for the pinned upstream WebKit provenance and the runtime staging procedure. With the compatible runtime in runtime/engine, run:
+Original Scarfari code: [MIT](LICENSE). See [license scope](LICENSE-SCOPE.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Separate licenses are preserved.
 
-    pwsh -File ./Run.ps1
+## Public source snapshot
 
-The optimized native MSE/video build uses an experimental WebKit patch series and the matching GStreamer MSVC x64 SDK/runtime; see [engine-experiments/gstreamer-mse](engine-experiments/gstreamer-mse/README.md). The source includes the patches and verification scripts, not the locally compiled WebKit/GStreamer binaries or an installer. Building with the unmodified upstream runtime is not equivalent to the verified optimized media build. See [BUILDING.md](BUILDING.md) for additional details.
-
-## Verification
-
-The combined build passed the Chrome, dark glass, All Tabs overview, sidebar motion, Search popup and Settings regression checks on Windows. Runtime dependencies and physical-device playback need independent verification on other PCs.
-
-## Third-party material
-
-Scarfari is independent of Apple and is not affiliated with or endorsed by Apple, WebKit, or the other brands displayed in Favorites. WebKit, GStreamer, WebView2, AdGuard filters and third-party artwork remain subject to their respective licenses and terms. The bundled filter license and source information are in Filters/. No project-wide open-source license is assigned by this initial private source snapshot.
+This source-only update uses an original placeholder icon, not the supplied film image. No MSI, native runtime, user profile, symbol files, build outputs or private test data are included. The experimental native build scripts use SCARFARI_NATIVE_TEST_ROOT and SCARFARI_MANAGED_TEST_ROOT where needed. Windows builds still require a separately prepared compatible runtime. Release remains blocked by native security, license/source provenance and signing.

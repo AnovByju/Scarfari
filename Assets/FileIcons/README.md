@@ -1,0 +1,2 @@
+# Meridian file icon bundle
+Copied from this project's sibling Meridian repository, Meridian.Shell/Assets/FileIcons, introduced in commit da54396 (Bundle Meridian file icons and match Downloads progress reference). The SVG masters, original 2x PNG assets and icon map are retained unchanged. Scarfari uses the same packaged PNG artwork in WinForms, with compound-extension matching and a bounded cache of scaled images; no downloaded file is inspected or executed. No external requests or new rendering dependency.

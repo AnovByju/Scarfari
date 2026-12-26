@@ -1,0 +1,13 @@
+# Windows page-memory reclamation and tuned JSC growth
+This integration uses the earlier Windows lazy-commit JavaScriptCore plus the native asynchronous per-process ReleaseMemory API. The WebKit source is revision 47c7a5771df7f7cb01f3a7b7b618600ae120544e with the existing Scarfari WinCairo/GStreamer changes. Apply engine.patch in a compatible separate engine checkout after git apply --check, rebuild WebKit2, and stage it alongside the optimized JavaScriptCore. Tested DLL SHA-256: WebKit2 8DB3204C4A585021B5F12372884FA858959798CD576FEA932B795AADFA6FD66D; JavaScriptCore 3012C4B581A3D4769329F4DBE72114920D5F6472EA1D9172119A64A8B3216BCB. The stock pinned runtime is not replaced by a binary in Git; the local optimized launch stage contains these exact engine binaries. A stock engine without the new export safely disables the reclaim action.
+
+For the verified Windows runtime set these environment values before launching the shell (the optimized launcher already does):
+
+- JSC_smallHeapGrowthFactor=1.5
+- JSC_mediumHeapGrowthFactor=1.3
+- JSC_largeHeapGrowthFactor=1.15
+- JSC_heapGrowthMaxIncrease=0.8
+
+Use SCARFARI_PAGE_MEMORY_DISABLE=1 before launching to disable the new native reclamation and skip applying the heap tuning in the normal launcher. No hard heap cap, no forced paging, no automatic tab unload, no image or video feature suppression. Existing manual tab sleep remains separate and requires confirmation. The automatic policy targets >100 MiB private working set, only after 20 seconds of hidden/idle time and a 60-second per-renderer cooldown; it skips active media, capture, private/login/download, incomplete navigation, fullscreen, sidebar and resize transitions, and multiple open browser windows to avoid collecting a renderer with unseen co-located pages. It does not guarantee a 100 MB cap on active sites.
+
+Final integration check kept the original renderer PID, document address, live JavaScript state, unsaved input and scroll position; 150.96 to 22.62 MiB resident. The reclaim menu was verified with automated-action guard. Navigation, rapid tab switching, public Example.com, signed-out YouTube 480p playback with zero dropped frames in short sample, settings, overview, Save As and download completion passed. The broad Tahoe Chrome fixture failed on the unchanged low-resolution drag thumbnail in both candidate and previous main with the same offscreen setup; remaining Tahoe checks were not reached in this run. Google challenge skipped. Long-running high-resolution media and site/account variants remain unverified. See the two benchmark reports for measurements and limitations.

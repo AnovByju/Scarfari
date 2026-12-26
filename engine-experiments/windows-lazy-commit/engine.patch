@@ -1,0 +1,161 @@
+--- a/Source/bmalloc/libpas/src/libpas/pas_compact_heap_reservation.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_compact_heap_reservation.c
+@@ -32,6 +32,19 @@
+ #include "pas_heap_lock.h"
+ #include "pas_page_malloc.h"
+ 
++#if PAS_OS(WINDOWS)
++#include <windows.h>
++
++// Keep the compact pointer address range intact. Commit only newly crossed
++// pages including the boundary pages and padding the bootstrap free heap can reuse. Both
++// callers run under pas_heap_lock. The two fronts can share their last page.
++static void commit_compact_range(uintptr_t begin, uintptr_t end)
++{
++    if (begin < end)
++        pas_page_malloc_commit_without_mprotect((void*)begin, end - begin, true, pas_memory_flavor_plain);
++}
++#endif
++
+ #if PAS_PLATFORM(PLAYSTATION)
+ #include <memory-extra.h>
+ #endif
+@@ -63,6 +76,9 @@
+     pas_zero_memory(&page_result, sizeof(pas_aligned_allocation_result));
+ 
+     page_result.result = memory_extra_vss_reserve(pas_compact_heap_reservation_size, pas_page_malloc_alignment());
++    PAS_ASSERT(page_result.result);
++#elif PAS_OS(WINDOWS)
++    page_result.result = VirtualAlloc(NULL, pas_compact_heap_reservation_size, MEM_RESERVE, PAGE_READWRITE);
+     PAS_ASSERT(page_result.result);
+ #else
+     page_result = pas_page_malloc_try_allocate_without_deallocating_padding(
+@@ -116,6 +132,11 @@
+ 
+     allocation_end = allocation_start + size;
+ 
++#if PAS_OS(WINDOWS)
++    size_t page_size = pas_page_malloc_alignment();
++    commit_compact_range(pas_round_down_to_power_of_2(padding_start, page_size),
++                         pas_round_up_to_power_of_2(allocation_end, page_size));
++#endif
+     pas_compact_heap_reservation_bump = allocation_end - pas_compact_heap_reservation_base;
+ 
+ #if PAS_PLATFORM(PLAYSTATION)
+@@ -180,6 +201,11 @@
+ 
+     allocation_end = allocation_start + size;
+ 
++#if PAS_OS(WINDOWS)
++    size_t page_size = pas_page_malloc_alignment();
++    commit_compact_range(pas_round_down_to_power_of_2(allocation_start, page_size),
++                         pas_round_up_to_power_of_2(padding_end, page_size));
++#endif
+     pas_compact_heap_reservation_top_bump = allocation_start - pas_compact_heap_reservation_base;
+ 
+ #if PAS_PLATFORM(PLAYSTATION)
+--- a/Source/bmalloc/libpas/src/libpas/pas_compact_expendable_memory.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_compact_expendable_memory.c
+@@ -31,6 +31,7 @@
+ 
+ #include "pas_compact_bootstrap_free_heap.h"
+ #include "pas_heap_lock.h"
++#include "pas_page_malloc.h"
+ 
+ pas_compact_expendable_memory pas_compact_expendable_memory_header;
+ void* pas_compact_expendable_memory_payload;
+@@ -57,6 +58,12 @@
+         pas_compact_expendable_memory_payload = (void*)new_memory_result.begin;
+         pas_expendable_memory_construct(&pas_compact_expendable_memory_header.header,
+                                         PAS_COMPACT_EXPENDABLE_MEMORY_PAYLOAD_SIZE);
++#if PAS_OS(WINDOWS)
++        // Only fresh unused payload is physically decommitted. Previously used
++        // expendable pages retain the original asynchronous discard semantics.
++        pas_page_malloc_decommit_without_mprotect(pas_compact_expendable_memory_payload,
++            PAS_COMPACT_EXPENDABLE_MEMORY_PAYLOAD_SIZE, true, pas_memory_flavor_plain);
++#endif
+     }
+ 
+     PAS_ASSERT(pas_compact_expendable_memory_header.header.size);
+--- a/Source/bmalloc/libpas/src/libpas/pas_large_expendable_memory.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_large_expendable_memory.c
+@@ -31,6 +31,7 @@
+ 
+ #include "pas_bootstrap_free_heap.h"
+ #include "pas_heap_lock.h"
++#include "pas_page_malloc.h"
+ 
+ pas_large_expendable_memory* pas_large_expendable_memory_head;
+ 
+@@ -52,6 +53,12 @@
+ 
+     new_memory->next = pas_large_expendable_memory_head;
+     pas_expendable_memory_construct(&new_memory->header, PAS_LARGE_EXPENDABLE_MEMORY_PAYLOAD_SIZE);
++#if PAS_OS(WINDOWS)
++    // Only fresh unused payload is physically decommitted. Previously used
++    // expendable pages retain the original asynchronous discard semantics.
++    pas_page_malloc_decommit_without_mprotect(pas_large_expendable_memory_payload(new_memory),
++        PAS_LARGE_EXPENDABLE_MEMORY_PAYLOAD_SIZE, true, pas_memory_flavor_plain);
++#endif
+ 
+     pas_store_store_fence();
+ 
+--- a/Source/bmalloc/libpas/src/libpas/pas_expendable_memory.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_expendable_memory.c
+@@ -99,6 +99,15 @@
+ 
+     first = (aligned_bump - sizeof(pas_expendable_memory_state_version)) / PAS_EXPENDABLE_MEMORY_PAGE_SIZE;
+     last = (aligned_bump + size - 1) / PAS_EXPENDABLE_MEMORY_PAGE_SIZE;
++#if PAS_OS(WINDOWS)
++    // First use of an object in a never-used page must commit that page before
++    // the version prefix or payload becomes accessible. Recommitting shared
++    // pages is harmless and does not discard their existing contents.
++    pas_page_malloc_commit_without_mprotect(
++        (char*)payload + first * PAS_EXPENDABLE_MEMORY_PAGE_SIZE,
++        (last - first + 1) * PAS_EXPENDABLE_MEMORY_PAGE_SIZE,
++        true, pas_memory_flavor_plain);
++#endif
+ 
+     version = PAS_MAX(pas_expendable_memory_state_get_version(header->states[first]),
+                       pas_expendable_memory_state_get_version(header->states[last]));
+--- a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
+@@ -343,7 +343,37 @@
+             return result;
+     }
+ 
+-    mmap_result = pas_page_malloc_try_map_pages(mapped_size, flavor);
++    mmap_result = NULL;
++#if PAS_OS(WINDOWS)
++    // The large expendable heap requests nearly 32 MiB aligned to 32 MiB.
++    // Avoid committing an entire extra alignment span that becomes free padding.
++    // Other sizes, offsets and memory flavors retain the original mapping path.
++    if (flavor == pas_memory_flavor_plain && !alignment.alignment_begin
++        && page_allocation_alignment == 32u * 1024u * 1024u
++        && size > 31u * 1024u * 1024u && aligned_size == page_allocation_alignment) {
++        typedef PVOID (WINAPI *AlignedAllocator)(HANDLE, PVOID, SIZE_T, ULONG, ULONG,
++                                                  MEM_EXTENDED_PARAMETER*, ULONG);
++        HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
++        AlignedAllocator allocator = kernel ? (AlignedAllocator)GetProcAddress(kernel, "VirtualAlloc2") : NULL;
++        if (!allocator) {
++            kernel = GetModuleHandleW(L"kernelbase.dll");
++            allocator = kernel ? (AlignedAllocator)GetProcAddress(kernel, "VirtualAlloc2") : NULL;
++        }
++        if (allocator) {
++            MEM_ADDRESS_REQUIREMENTS requirements = {0};
++            MEM_EXTENDED_PARAMETER parameter = {0};
++            requirements.Alignment = page_allocation_alignment;
++            parameter.Type = MemExtendedParameterAddressRequirements;
++            parameter.Pointer = &requirements;
++            mmap_result = allocator(GetCurrentProcess(), NULL, aligned_size,
++                                    MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, &parameter, 1);
++            if (mmap_result)
++                mapped_size = aligned_size;
++        }
++    }
++#endif
++    if (!mmap_result)
++        mmap_result = pas_page_malloc_try_map_pages(mapped_size, flavor);
+     if (!mmap_result)
+         return result;
+ 

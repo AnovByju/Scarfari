@@ -1,0 +1,33 @@
+--- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+@@ -97,6 +97,7 @@
+ #include "WebPageProxyTesting.h"
+ #include "WebProcessPool.h"
+ #include "WebProcessProxy.h"
++#include "WebProcessMessages.h"
+ #include "WebProtectionSpace.h"
+ #include <WebCore/AuthenticatorAssertionResponse.h>
+ #include <WebCore/AutoplayEvent.h>
+@@ -3301,6 +3302,22 @@
+     return toImpl(page)->legacyMainFrameProcessID();
+ }
+ 
++#if PLATFORM(WIN)
++extern "C" WK_EXPORT bool WKWinScarfariReleasePageMemory(WKPageRef page)
++{
++    if (!page)
++        return false;
++    auto pageProxy = protect(toImpl(page));
++    if (!pageProxy->hasRunningProcess())
++        return false;
++    auto process = protect(pageProxy->legacyMainFrameProcess());
++    // Existing WebKit IPC releases caches and performs GC without exiting the
++    // process. It is asynchronous in the UI process; page state stays live.
++    process->sendWithAsyncReply(Messages::WebProcess::ReleaseMemory(), [] { }, 0);
++    return true;
++}
++#endif
++
+ ProcessID WKPageGetGPUProcessIdentifier(WKPageRef page)
+ {
+ #if ENABLE(GPU_PROCESS)

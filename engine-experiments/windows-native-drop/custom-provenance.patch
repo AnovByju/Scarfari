@@ -1,0 +1,117 @@
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -215,7 +215,7 @@
+     bool accepted() const {
+         if (!m_state || !m_state->ready || m_page->currentDragOperation()!=WebCore::DragOperation::Copy) return false;
+         auto handling=m_page->currentDragHandlingMethod();
+-        return handling==WebCore::DragHandlingMethod::UploadFile;
++        return handling==WebCore::DragHandlingMethod::UploadFile || handling==WebCore::DragHandlingMethod::NonDefault;
+     }
+     Vector<String> metadata() const {
+         Vector<String> result;
+--- a/Source/WebCore/platform/win/PasteboardWin.cpp
++++ b/Source/WebCore/platform/win/PasteboardWin.cpp
+@@ -115,13 +115,47 @@
+     return makeUnique<Pasteboard>(WTF::move(context), dataObject.get());
+ }
+ 
++// Private non-CLIPFORMAT marker on the sanitized in-process pasteboard only.
++// This value is never accepted from IPC or a writable page/clipboard object.
++static constexpr unsigned scarfariAuthorizedExternalFileDrop = 0xFFFFFFFDu;
++static bool scarfariOrdinaryFilePath(const String& path)
++{
++    if (path.length()<4 || path.length()>32767)
++        return false;
++    auto drive=path[0];
++    return ((drive>='A' && drive<='Z') || (drive>='a' && drive<='z'))
++        && path[1]==':' && path[2]=='\\' && !path.substring(2).contains(':')
++        && !path.contains(static_cast<char16_t>(0));
++}
+ // static
+ std::unique_ptr<Pasteboard> Pasteboard::create(const DragData& dragData)
+ {
++    // Clipboard and page-owned writable COM objects never receive authorization.
+     if (dragData.platformData())
+         return makeUnique<Pasteboard>(dragData.createPasteboardContext(), dragData.platformData());
+-    // FIXME: Should add a const overload of dragDataMap so we don't need a const_cast here.
+-    return makeUnique<Pasteboard>(dragData.createPasteboardContext(), const_cast<DragData&>(dragData).dragDataMap());
++    auto map=const_cast<DragData&>(dragData).dragDataMap();
++    bool forged=map.contains(scarfariAuthorizedExternalFileDrop);
++    map.remove(scarfariAuthorizedExternalFileDrop);
++    auto files=map.find(CF_HDROP);
++    if (files!=map.end()) {
++        bool valid=!forged && !dragData.flags().contains(DragApplicationFlags::IsSource)
++            && map.size()==1 && !files->value.isEmpty() && files->value.size()<=128;
++        auto& selected=dragData.fileNames();
++        if (valid && selected.isEmpty()) {
++            // DragEnter/Over metadata: only blank count placeholders, no paths.
++            for (auto& path : files->value)
++                valid &= path.isEmpty();
++        } else if (valid) {
++            valid=selected==files->value;
++            for (auto& path : files->value)
++                valid &= scarfariOrdinaryFilePath(path);
++        }
++        if (valid)
++            map.set(scarfariAuthorizedExternalFileDrop, Vector<String>{});
++        else
++            map.remove(CF_HDROP);
++    }
++    return makeUnique<Pasteboard>(dragData.createPasteboardContext(),map);
+ }
+ #endif
+ 
+@@ -319,6 +353,10 @@
+             addMIMETypesForFormat(results, data);
+     } else {
+         for (DragDataMap::const_iterator it = m_dragDataMap.begin(); it != m_dragDataMap.end(); ++it) {
++#if ENABLE(DRAG_SUPPORT)
++            if (it->key == scarfariAuthorizedExternalFileDrop)
++                continue;
++#endif
+             FORMATETC data;
+             data.cfFormat = (*it).key;
+             addMIMETypesForFormat(results, data);
+@@ -377,6 +415,11 @@
+ 
+ Pasteboard::FileContentState Pasteboard::fileContentState()
+ {
++#if ENABLE(DRAG_SUPPORT)
++    // Protected hover exposes only the Files type; no readable file paths.
++    if (m_dragDataMap.contains(scarfariAuthorizedExternalFileDrop) && m_dragDataMap.contains(CF_HDROP))
++        return FileContentState::MayContainFilePaths;
++#endif
+     // FIXME: This implementation can be slightly more efficient by avoiding calls to DragQueryFileW.
+     PasteboardFileCounter reader;
+     read(reader);
+@@ -410,8 +453,11 @@
+     if (list == m_dragDataMap.end())
+         return;
+ 
+-    for (auto& filename : list->value)
+-        reader.readFilename(filename);
++    for (auto& filename : list->value) {
++        // Blank metadata placeholders can never become File objects.
++        if (!filename.isEmpty())
++            reader.readFilename(filename);
++    }
+ }
+ 
+ static bool writeURL(WCDataObject *data, const URL& url, const String& passedTitle, bool withPlainText, bool withHTML)
+--- a/Source/WebCore/dom/DataTransfer.cpp
++++ b/Source/WebCore/dom/DataTransfer.cpp
+@@ -292,6 +292,14 @@
+ {
+ #if PLATFORM(COCOA)
+     return !forDrag() || forFileDrag();
++#elif PLATFORM(WIN) && ENABLE(DRAG_SUPPORT)
++    // Keep the 271957 protection for all clipboard, arbitrary URI, page-
++    // initiated and writable data. Only the external native OLE map passed
++    // through the validated Pasteboard::create has the private proof marker.
++    static constexpr unsigned scarfariAuthorizedExternalFileDrop = 0xFFFFFFFDu;
++    return forFileDrag() && m_pasteboard && m_pasteboard->dragDataMap().size()==2
++        && m_pasteboard->dragDataMap().contains(15) // CF_HDROP
++        && m_pasteboard->dragDataMap().contains(scarfariAuthorizedExternalFileDrop);
+ #elif PLATFORM(GTK) || PLATFORM(WPE)
+     // File drag access is disabled until https://webkit.org/b/271957 is resolved for GTK/WPE ports.
+     // In-memory image paste does not access files on disk, so it is safe to allow.

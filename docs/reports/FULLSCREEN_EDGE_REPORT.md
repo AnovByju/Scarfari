@@ -1,0 +1,7 @@
+# Fullscreen edge and black-page follow-up
+
+The follow-up recording shows black borders while Windows is expanding the frame (roughly 7 seconds), then a black page with the toolbar still visible after restoring (roughly 8.5 to 10.5 seconds). Later the page goes fullscreen and stays visible, but the hidden toolbar does not return.
+
+The pinned WinCairo drawing area discards its backing store each time the viewport size changes. Scarfari now holds the last native viewport through an interactive Windows resize, settles it on release, and skips the window's DWM transitions. This preview requests software painting rather than accelerated compositing or drawing; it does not change Windows graphics settings or switch engines. The fullscreen toolbar sits above WebKit and has a native target along the top edge, with monitor-relative hover detection and F6/Ctrl+L as keyboard fallbacks.
+
+Checks: zero build warnings/errors; native edge is the topmost hit target before reveal and toolbar takes that position after a real Win32 button-down message; pointer zone show/hide; three fullscreen/restore cycles; eight intermediate window sizes with native viewport retained until size-move exit; native and DOM viewport convergence; colored WebKit-painted pixels from a test-only fixture after restore; normal/fullscreen minimize and Sidebar/All Tabs regressions. No live desktop capture was used. A per-frame check during a physical desktop drag and rendering on GPU-heavy sites were not performed.

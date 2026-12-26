@@ -1,0 +1,50 @@
+--- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
+@@ -71,6 +71,11 @@
+         return;
+ 
+     cancelTransfer(client);
++#if PLATFORM(WIN)
++    // Cancellation enqueues removal on the network worker; wake its poll
++    // even if the cancelled socket was idle and no other transfer will arrive.
++    wakeUpThreadIfPossible();
++#endif
+ }
+ 
+ void CurlRequestScheduler::callOnWorkerThread(Function<void()>&& task)
+@@ -178,8 +183,10 @@
+ 
+         executeTasks();
+ 
++#if !PLATFORM(WIN)
+         const int selectTimeoutMS = INT_MAX;
+         m_curlMultiHandle->poll({ }, selectTimeoutMS);
++#endif
+ 
+         int activeCount = 0;
+         while (m_curlMultiHandle->perform(activeCount) == CURLM_CALL_MULTI_PERFORM) { }
+@@ -197,6 +204,24 @@
+                 completeTransfer(client, msg->data.result);
+         }
+ 
++#if PLATFORM(WIN)
++        // Process completed transfers (which queue finalization) and newly
++        // queued work before waiting. A cancelled or completed job must not
++        // hold a connection until a different request wakes curl.
++        {
++            Locker locker { m_mutex };
++            if (!m_runThread)
++                break;
++            if (!m_taskQueue.isEmpty())
++                continue;
++        }
++        // Drive curl immediately after adding handles, then wait on sockets.
++        // Bound waits only while there are active transfers; an idle worker
++        // keeps its indefinite sleep and wakes via curl_multi_wakeup.
++        const int selectTimeoutMS = activeCount ? 250 : INT_MAX;
++        m_curlMultiHandle->poll({ }, selectTimeoutMS);
++#endif
++
+ //        stopThreadIfNoMoreJobRunning();
+     }
+ 

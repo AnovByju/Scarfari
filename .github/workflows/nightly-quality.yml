@@ -1,0 +1,42 @@
+name: Nightly isolated desktop QA
+on:
+  schedule:
+    - cron: '30 20 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scarfari-staging
+  cancel-in-progress: false
+jobs:
+  native-staging:
+    # Disabled until an independent staging runner and commit-matched packaged build exist.
+    # Never execute PR code on a self-hosted Windows desktop.
+    if: vars.SCARFARI_STAGING_ENABLED == 'true' && github.ref_name == github.event.repository.default_branch
+    runs-on: [self-hosted, Windows, X64, scarfari-staging]
+    timeout-minutes: 90
+    env:
+      CANDIDATE: ${{ vars.SCARFARI_STAGING_CANDIDATE }}
+      GST_RUNTIME: ${{ vars.SCARFARI_STAGING_GSTREAMER }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify staging candidate identity
+        shell: pwsh
+        run: |
+          if (!(Test-Path -LiteralPath "$env:CANDIDATE/source-commit.txt")) { throw 'Packager must supply source-commit.txt' }
+          if ((Get-Content -LiteralPath "$env:CANDIDATE/source-commit.txt" -Raw).Trim() -ne $env:GITHUB_SHA) { throw 'Staging build does not match trusted commit' }
+          if (!(Test-Path -LiteralPath "$env:CANDIDATE/release-integrity.sha256")) { throw 'Missing verified runtime manifest' }
+      - name: Authenticated local fixtures and 30-minute endurance gate
+        shell: pwsh
+        run: ./Tests/Run-LocalQuality.ps1 -Candidate $env:CANDIDATE -GStreamerRuntime $env:GST_RUNTIME -ReportDirectory (Join-Path $env:RUNNER_TEMP "scarfari-qa-$env:GITHUB_RUN_ID") -Endurance
+      - name: Local load, peak, stress, spike and volume gate
+        shell: pwsh
+        run: |
+          $env:GST_REGISTRY = Join-Path $env:CANDIDATE 'gst-registry.bin'
+          $env:GST_REGISTRY_UPDATE = 'no'
+          $env:GST_PLUGIN_PATH = ''
+          $env:GST_PLUGIN_SYSTEM_PATH = Join-Path $env:GST_RUNTIME 'lib/gstreamer-1.0'
+          $env:PATH = (Join-Path $env:GST_RUNTIME 'bin') + ';' + $env:PATH
+          python Tests/LocalQualityLoad.py $env:CANDIDATE (Join-Path $env:RUNNER_TEMP "scarfari-load-$env:GITHUB_RUN_ID")

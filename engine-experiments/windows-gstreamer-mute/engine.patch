@@ -1,0 +1,50 @@
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -991,6 +991,11 @@
+ 
+     // Mute the sound if the playback rate is negative or too extreme and audio pitch is not adjusted.
+     bool mute = m_playbackRate <= 0 || (!m_shouldPreservePitch && (m_playbackRate < 0.8 || m_playbackRate > 2));
++#if PLATFORM(WIN)
++    // WinCairo: a playback-rate update must never clear HTMLMediaElement/page mute.
++    if (RefPtr player = m_player.get())
++        mute |= player->muted();
++#endif
+ 
+     GST_INFO_OBJECT(pipeline(), mute ? "Need to mute audio" : "Do not need to mute audio");
+ 
+@@ -2367,8 +2372,16 @@
+ {
+     GST_DEBUG_OBJECT(pipeline(), "Attempting to set muted state to %s", boolForPrinting(shouldMute));
+ 
++#if PLATFORM(WIN)
++    // Preserve the requested logical mute through playbin's startup and rate
++    // transitions. A cached equal property does not prove a new audio sink
++    // received the value, so apply the effective mute even on equal requests.
++    m_isMuted = shouldMute;
++    shouldMute |= m_playbackRate <= 0 || (!m_shouldPreservePitch && (m_playbackRate < 0.8 || m_playbackRate > 2));
++#else
+     if (shouldMute == isMuted())
+         return;
++#endif
+ 
+     auto streamVolume = GST_STREAM_VOLUME(m_pipeline.get());
+     if (!streamVolume)
+@@ -2394,6 +2407,18 @@
+     bool isMuted;
+     g_object_get(streamVolume, "mute", &value, nullptr);
+     isMuted = value;
++#if PLATFORM(WIN)
++    // Web content owns the requested mute state. Audio-pipeline resets and
++    // automatic rate-based muting are implementation details, not user input.
++    bool requestedMute = player->muted();
++    bool effectiveMute = requestedMute || m_playbackRate <= 0 || (!m_shouldPreservePitch && (m_playbackRate < 0.8 || m_playbackRate > 2));
++    m_isMuted = requestedMute;
++    if (isMuted != effectiveMute) {
++        GST_INFO_OBJECT(pipeline(), "Restoring requested mute after backend change: %s", boolForPrinting(effectiveMute));
++        g_object_set(streamVolume, "mute", static_cast<gboolean>(effectiveMute), nullptr);
++    }
++    return;
++#endif
+     if (isMuted == m_isMuted)
+         return;
+ 

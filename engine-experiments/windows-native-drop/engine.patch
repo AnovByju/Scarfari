@@ -1,0 +1,415 @@
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -40,6 +40,14 @@
+ #include "WebKitDLL.h"
+ #include "WebPageGroup.h"
+ #include "WebPageProxy.h"
++#include "WebFrameProxy.h"
++#include "PageLoadState.h"
++#include <WebCore/DragData.h>
++#include <ole2.h>
++#include <shellapi.h>
++#include <atomic>
++#include <memory>
++#include <cwchar>
+ #include "WebProcessPool.h"
+ #include <WebCore/Cursor.h>
+ #include <WebCore/Document.h>
+@@ -79,6 +87,202 @@
+ #endif
+ 
+ namespace WebKit {
++// Included by WebView.cpp after native headers, inside namespace WebKit.
++// Isolated prototype: only physical CF_HDROP files, only Copy. No arbitrary
++// virtual files, desktop hooks, global input, or page-wide navigation.
++#if ENABLE(DRAG_SUPPORT)
++static bool scarfariDropFixtureEnabled() {
++    wchar_t value[2]{};
++    return GetEnvironmentVariableW(L"SCARFARI_QA_NATIVE_DROP",value,2)==1 && value[0]==L'1';
++}
++class ScarfariWinDropTarget final : public IDropTarget {
++public:
++    ScarfariWinDropTarget(HWND window, WebPageProxy& page)
++        : m_window(window), m_page(page) { }
++    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
++        if (!result) return E_POINTER;
++        *result=nullptr;
++        if (iid==IID_IUnknown || iid==IID_IDropTarget) {
++            *result=static_cast<IDropTarget*>(this); AddRef(); return S_OK;
++        }
++        return E_NOINTERFACE;
++    }
++    ULONG STDMETHODCALLTYPE AddRef() override { return ++m_refs; }
++    ULONG STDMETHODCALLTYPE Release() override {
++        ULONG n=--m_refs;
++        if (!n) delete this;
++        return n;
++    }
++    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* object, DWORD, POINTL point, DWORD* effect) override {
++        if (!effect) return E_POINTER;
++        DWORD allowed=*effect;
++        *effect=DROPEFFECT_NONE;
++        endDrag();
++        if (!(allowed&DROPEFFECT_COPY) || !usable() || !inside(point)) return S_OK;
++        m_count=readFiles(object,nullptr);
++        if (!m_count) return S_OK;
++        m_url=m_page->activeURLCopy();
++        m_frame=m_page->mainFrame()->frameID();
++        m_state=std::make_shared<DragState>();
++        update(point,true);
++        return S_OK;
++    }
++    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL point, DWORD* effect) override {
++        if (!effect) return E_POINTER;
++        DWORD allowed=*effect;
++        *effect=DROPEFFECT_NONE;
++        if (!samePage() || !(allowed&DROPEFFECT_COPY)) { endDrag(); return S_OK; }
++        if (!inside(point)) { endDrag(); return S_OK; }
++        if (point.x!=m_point.x || point.y!=m_point.y || (m_state->ready && !accepted())) update(point,false);
++        if (accepted()) *effect=DROPEFFECT_COPY;
++        return S_OK;
++    }
++    HRESULT STDMETHODCALLTYPE DragLeave() override { endDrag(); return S_OK; }
++    HRESULT STDMETHODCALLTYPE Drop(IDataObject* object, DWORD, POINTL point, DWORD* effect) override {
++        if (!effect) return E_POINTER;
++        DWORD allowed=*effect;
++        *effect=DROPEFFECT_NONE;
++        // No file paths leave the UI process before a physical drop on the
++        // exact accepted point in the same active WebKit page.
++        if (!(allowed&DROPEFFECT_COPY) || !samePage() || !inside(point) ||
++            point.x!=m_point.x || point.y!=m_point.y || !accepted()) { endDrag(); return S_OK; }
++        Vector<String> files;
++        if (readFiles(object,&files)!=m_count || files.size()!=m_count || !samePage()) { endDrag(); return S_OK; }
++        auto data=makeData(point,files);
++        data.setFileNames(files); // WebPageProxy grants the selected file URLs on Drop.
++        m_state.reset();
++        m_frame.reset();
++        m_count=0;
++        m_page->performDragOperation(data,{},{},{});
++        *effect=DROPEFFECT_COPY;
++        return S_OK;
++    }
++    void endDrag() {
++        if (m_state && usable()) {
++            auto data=makeData(m_point,metadata());
++            m_page->dragExited(data);
++        }
++        m_state.reset(); m_count=0; m_frame.reset();
++    }
++private:
++    struct DragState { unsigned serial{0}; bool ready{false}; };
++    static unsigned readFiles(IDataObject* object,Vector<String>* files) {
++        if (!object) return 0;
++        FORMATETC format{CF_HDROP,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
++        STGMEDIUM medium{};
++        if (FAILED(object->GetData(&format,&medium))) return 0;
++        unsigned count=0;
++        if (medium.tymed==TYMED_HGLOBAL && medium.hGlobal) {
++            // HDROP is the HGLOBAL handle; ReleaseStgMedium is the sole owner.
++            // DragFinish must NOT be called for a COM-owned medium.
++            auto drop=reinterpret_cast<HDROP>(medium.hGlobal);
++            count=DragQueryFileW(drop,0xFFFFFFFF,nullptr,0);
++            if (count>128) count=0;
++            if (files) {
++                for (unsigned i=0;i<count;++i) {
++                    UINT length=DragQueryFileW(drop,i,nullptr,0);
++                    if (length<4 || length>32767) { count=0;break; }
++                    Vector<wchar_t> buffer(length+1);
++                    if (DragQueryFileW(drop,i,buffer.mutableSpan().data(),length+1)!=length) { count=0;break; }
++                    // Start with ordinary absolute drive paths only. Device,
++                    // UNC and alternate-data-stream paths are not supported.
++                    auto* path=buffer.mutableSpan().data();
++                    if (!((path[0]>=L'A' && path[0]<=L'Z') || (path[0]>=L'a' && path[0]<=L'z')) ||
++                        path[1]!=L':' || path[2]!=L'\\' || wcschr(path+2,L':')) { count=0;break; }
++                    files->append(String(path));
++                }
++            }
++        }
++        ReleaseStgMedium(&medium);
++        if (!count && files) files->clear();
++        return count;
++    }
++    bool usable() const {
++        return m_page && !m_page->isClosed() && m_page->hasRunningProcess() &&
++            m_page->mainFrame() && !m_page->pageLoadState().isLoading() &&
++            IsWindow(m_window) && (IsWindowVisible(m_window) || m_fixture);
++    }
++    bool samePage() const {
++        return m_state && usable() && m_frame && m_page->mainFrame()->frameID()==*m_frame &&
++            m_page->activeURLCopy()==m_url;
++    }
++    bool inside(POINTL point) const {
++        POINT local{point.x,point.y};
++        RECT bounds{};
++        return ScreenToClient(m_window,&local) && GetClientRect(m_window,&bounds) && PtInRect(&bounds,local);
++    }
++    bool accepted() const {
++        if (!m_state || !m_state->ready || m_page->currentDragOperation()!=WebCore::DragOperation::Copy) return false;
++        auto handling=m_page->currentDragHandlingMethod();
++        return handling==WebCore::DragHandlingMethod::UploadFile || handling==WebCore::DragHandlingMethod::NonDefault;
++    }
++    Vector<String> metadata() const {
++        Vector<String> result;
++        for (unsigned i=0;i<m_count;++i) result.append(emptyString());
++        return result;
++    }
++    WebCore::DragData makeData(POINTL point,const Vector<String>& files) const {
++        POINT local{point.x,point.y};
++        ScreenToClient(m_window,&local);
++        auto scale=m_page->intrinsicDeviceScaleFactor();
++        WebCore::IntPoint client{static_cast<int>(local.x/scale),static_cast<int>(local.y/scale)};
++        WebCore::IntPoint global{static_cast<int>(point.x/scale),static_cast<int>(point.y/scale)};
++        WebCore::DragDataMap map;
++        map.set(CF_HDROP,files);
++        return {map,client,global,{WebCore::DragOperation::Copy},{},std::nullopt};
++    }
++    void update(POINTL point,bool entering) {
++        m_point=point;
++        auto data=makeData(point,metadata());
++        auto serial=++m_state->serial;
++        m_state->ready=false;
++        if (entering) m_page->dragEntered(data);
++        else m_page->dragUpdated(data);
++        std::weak_ptr<DragState> state=m_state;
++        m_page->doAfterProcessingAllPendingDragUpdates([state,serial]{
++            if (auto ready=state.lock(); ready && ready->serial==serial) ready->ready=true;
++        });
++    }
++    std::atomic<ULONG> m_refs{1};
++    HWND m_window;
++    RefPtr<WebPageProxy> m_page;
++    POINTL m_point{};
++    URL m_url;
++    std::optional<WebCore::FrameIdentifier> m_frame;
++    unsigned m_count{0};
++    std::shared_ptr<DragState> m_state;
++    bool m_fixture{scarfariDropFixtureEnabled()};
++};
++
++static const wchar_t* scarfariDropProperty=L"ScarfariNativeDropTarget";
++static HashMap<HWND,ScarfariWinDropTarget*>& scarfariDropTargets() {
++    static NeverDestroyed<HashMap<HWND,ScarfariWinDropTarget*>> targets;
++    return targets.get();
++}
++static void registerScarfariDropTarget(HWND window,WebPageProxy& page) {
++    if (FAILED(OleInitialize(nullptr))) return;
++    auto* target=new ScarfariWinDropTarget(window,page);
++    HRESULT result=RegisterDragDrop(window,target);
++    if (FAILED(result)) {
++        target->Release(); OleUninitialize(); return;
++    }
++    scarfariDropTargets().set(window,target);
++    // This pointer is exposed only for the cursor-free controlled fixture.
++    if (scarfariDropFixtureEnabled()) SetPropW(window,scarfariDropProperty,target);
++}
++static void cancelScarfariDropTarget(HWND window) {
++    if (auto* target=scarfariDropTargets().get(window)) target->endDrag();
++}
++static void revokeScarfariDropTarget(HWND window) {
++    if (auto* target=scarfariDropTargets().take(window)) {
++        if (scarfariDropFixtureEnabled()) RemovePropW(window,scarfariDropProperty);
++        target->endDrag();
++        RevokeDragDrop(window);
++        target->Release();
++        OleUninitialize();
++    }
++}
++#endif
+ using namespace WebCore;
+ 
+ static const LPCWSTR kWebKit2WebViewWindowClassName = L"WebKit2WebViewWindowClass";
+@@ -117,6 +321,9 @@
+         m_page->tryClose();
+         break;
+     case WM_DESTROY:
++#if ENABLE(DRAG_SUPPORT)
++        revokeScarfariDropTarget(hWnd);
++#endif
+         m_isBeingDestroyed = true;
+         closeInternal();
+         break;
+@@ -248,6 +455,9 @@
+     m_page->initializeWebPage(configurationFromPage.openedSite(), configurationFromPage.initialSandboxFlags(), configurationFromPage.initialReferrerPolicy());
+ 
+     m_page->setIntrinsicDeviceScaleFactor(deviceScaleFactorForWindow(m_window));
++#if ENABLE(DRAG_SUPPORT)
++    registerScarfariDropTarget(m_window,*m_page);
++#endif
+ 
+ #if ENABLE(REMOTE_INSPECTOR)
+     m_page->setURLSchemeHandlerForScheme(RemoteInspectorProtocolHandler::create(*m_page), "inspector"_s);
+@@ -912,6 +1122,9 @@
+ 
+ void WebView::didCommitLoadForMainFrame(bool useCustomRepresentation)
+ {
++#if ENABLE(DRAG_SUPPORT)
++    cancelScarfariDropTarget(m_window);
++#endif
+ }
+ 
+ double WebView::customRepresentationZoomFactor()
+--- a/Source/WebCore/platform/win/DragDataWin.cpp
++++ b/Source/WebCore/platform/win/DragDataWin.cpp
+@@ -46,6 +46,7 @@
+     , m_platformDragData(0)
+     , m_draggingSourceOperationMask(sourceOperationMask)
+     , m_applicationFlags(flags)
++    , m_dragDestinationActionMask({ DragDestinationAction::DHTML, DragDestinationAction::Edit })
+     , m_pageID(pageID)
+     , m_dragDataMap(data)
+ {
+@@ -65,6 +66,10 @@
+ 
+ const DragDataMap& DragData::dragDataMap()
+ {
++    if (m_disallowFileAccess) {
++        m_dragDataMap.remove(cfHDropFormat()->cfFormat);
++        return m_dragDataMap;
++    }
+     if (!m_dragDataMap.isEmpty() || !m_platformDragData)
+         return m_dragDataMap;
+     // Enumerate clipboard content and load it in the map.
+@@ -108,57 +113,42 @@
+ 
+ unsigned DragData::numberOfFiles() const
+ {
++    if (m_disallowFileAccess)
++        return 0;
+     if (!m_platformDragData)
+-        return 0;
+-
+-    STGMEDIUM medium;
++        return m_dragDataMap.get(cfHDropFormat()->cfFormat).size();
++    STGMEDIUM medium { };
+     if (FAILED(m_platformDragData->GetData(cfHDropFormat(), &medium)))
+         return 0;
+-
+-    HDROP hdrop = static_cast<HDROP>(GlobalLock(medium.hGlobal));
+-
+-    if (!hdrop)
+-        return 0;
+-
+-    unsigned numFiles = DragQueryFileW(hdrop, 0xFFFFFFFF, 0, 0);
+-
+-    DragFinish(hdrop);
+-    GlobalUnlock(medium.hGlobal);
+-
+-    return numFiles;
++    unsigned count = medium.tymed == TYMED_HGLOBAL && medium.hGlobal
++        ? DragQueryFileW(reinterpret_cast<HDROP>(medium.hGlobal), 0xFFFFFFFF, nullptr, 0) : 0;
++    ReleaseStgMedium(&medium);
++    return count;
+ }
+ 
+ Vector<String> DragData::asFilenames() const
+ {
++    if (m_disallowFileAccess)
++        return { };
++    if (!m_platformDragData)
++        return m_dragDataMap.get(cfHDropFormat()->cfFormat);
+     Vector<String> result;
+-
+-    if (m_platformDragData) {
+-        WCHAR filename[MAX_PATH];
+-
+-        STGMEDIUM medium;
+-        if (FAILED(m_platformDragData->GetData(cfHDropFormat(), &medium)))
+-            return result;
+-
+-        HDROP hdrop = reinterpret_cast<HDROP>(GlobalLock(medium.hGlobal)); 
+-
+-        if (!hdrop)
+-            return result;
+-
+-        const unsigned numFiles = DragQueryFileW(hdrop, 0xFFFFFFFF, 0, 0);
+-        for (unsigned i = 0; i < numFiles; i++) {
+-            if (!DragQueryFileW(hdrop, i, filename, std::size(filename)))
++    STGMEDIUM medium { };
++    if (FAILED(m_platformDragData->GetData(cfHDropFormat(), &medium)))
++        return result;
++    if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal) {
++        auto drop = reinterpret_cast<HDROP>(medium.hGlobal);
++        unsigned count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
++        for (unsigned i=0; i<count; ++i) {
++            UINT length=DragQueryFileW(drop,i,nullptr,0);
++            if (!length || length>32767)
+                 continue;
+-            result.append(filename);
++            Vector<wchar_t> path(length+1);
++            if (DragQueryFileW(drop,i,path.mutableSpan().data(),length+1)==length)
++                result.append(String(path.mutableSpan().data()));
+         }
+-
+-        // Free up memory from drag
+-        DragFinish(hdrop);
+-
+-        GlobalUnlock(medium.hGlobal);
+-        return result;
+     }
+-    result = m_dragDataMap.get(cfHDropFormat()->cfFormat);
+-
++    ReleaseStgMedium(&medium);
+     return result;
+ }
+ 
+@@ -187,8 +177,10 @@
+     return m_dragDataMap.contains(smartPasteFormat()->cfFormat);
+ }
+ 
+-bool DragData::containsCompatibleContent(DraggingPurpose) const
+-{
++bool DragData::containsCompatibleContent(DraggingPurpose purpose) const
++{
++    if (purpose == DraggingPurpose::ForFileUpload && containsFiles() && !m_disallowFileAccess)
++        return true;
+     return containsPlainText() || containsURL()
+         || ((m_platformDragData) ? (containsHTML(m_platformDragData) || containsFilenames(m_platformDragData))
+             : (containsHTML(&m_dragDataMap) || containsFilenames(&m_dragDataMap)))
+--- a/engine-rel/WebKit/DerivedSources/GeneratedSerializersShared.cpp
++++ b/engine-rel/WebKit/DerivedSources/GeneratedSerializersShared.cpp
+@@ -23030,6 +23030,12 @@
+     encoder << instance.flags();
+     encoder << instance.dragDestinationActionMask();
+     encoder << instance.pageID();
++#if PLATFORM(WIN)
++    // Keep map-backed external file metadata/payload across IPC. No OLE
++    // interface travels across the process boundary.
++    encoder << const_cast<WebCore::DragData&>(instance).dragDataMap();
++    encoder << instance.fileNames();
++#endif
+ }
+ 
+ std::optional<WebCore::DragData> ArgumentCoder<WebCore::DragData>::decode(Decoder& decoder)
+@@ -23049,6 +23055,24 @@
+     auto flags = decoder.decode<OptionSet<WebCore::DragApplicationFlags>>();
+     auto dragDestinationActionMask = decoder.decode<OptionSet<WebCore::DragDestinationAction>>();
+     auto pageID = decoder.decode<std::optional<WebCore::PageIdentifier>>();
++#if PLATFORM(WIN)
++    auto map = decoder.decode<WebCore::DragDataMap>();
++    auto selectedFiles = decoder.decode<Vector<String>>();
++    if (!decoder.isValid() || !dragDestinationActionMask || !map || !selectedFiles || map->size()>1 || (!map->isEmpty() && !map->contains(15)) || selectedFiles->size()>128)
++        return std::nullopt;
++    // CF_HDROP is standard Windows format 15. Reject malformed/inconsistent
++    // map payloads; the UI owns approved paths and only sends them on Drop.
++    auto paths = map->get(15);
++    if (paths.size()>128 || (!selectedFiles->isEmpty() && paths!=*selectedFiles))
++        return std::nullopt;
++    for (auto& path : paths) {
++        if (path.length()>32767 || (selectedFiles->isEmpty() && !path.isEmpty()))
++            return std::nullopt;
++    }
++    WebCore::DragData data { *map, *clientPosition, *globalPosition, *draggingSourceOperationMask, *flags, *pageID };
++    data.setFileNames(*selectedFiles);
++    return data;
++#else
+     if (!decoder.isValid()) [[unlikely]]
+         return std::nullopt;
+     return {
+@@ -23070,6 +23094,7 @@
+             WTF::move(*pageID)
+         }
+     };
++#endif
+ }
+ 
+ #endif

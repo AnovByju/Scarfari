@@ -1,0 +1,120 @@
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -119,7 +119,7 @@
+         *effect=DROPEFFECT_NONE;
+         endDrag();
+         if (!(allowed&DROPEFFECT_COPY) || !usable() || !inside(point)) return S_OK;
+-        m_count=readFiles(object,nullptr);
++        m_count=readFiles(object,&m_expectedFiles);
+         if (!m_count) return S_OK;
+         m_url=m_page->activeURLCopy();
+         m_frame=m_page->mainFrame()->frameID();
+@@ -147,12 +147,13 @@
+         if (!(allowed&DROPEFFECT_COPY) || !samePage() || !inside(point) ||
+             point.x!=m_point.x || point.y!=m_point.y || !accepted()) { endDrag(); return S_OK; }
+         Vector<String> files;
+-        if (readFiles(object,&files)!=m_count || files.size()!=m_count || !samePage()) { endDrag(); return S_OK; }
++        if (readFiles(object,&files)!=m_count || files!=m_expectedFiles || !samePage()) { endDrag(); return S_OK; }
+         auto data=makeData(point,files);
+         data.setFileNames(files); // WebPageProxy grants the selected file URLs on Drop.
+         m_state.reset();
+         m_frame.reset();
+         m_count=0;
++        m_expectedFiles.clear();
+         m_page->performDragOperation(data,{},{},{});
+         *effect=DROPEFFECT_COPY;
+         return S_OK;
+@@ -162,7 +163,7 @@
+             auto data=makeData(m_point,metadata());
+             m_page->dragExited(data);
+         }
+-        m_state.reset(); m_count=0; m_frame.reset();
++        m_state.reset(); m_count=0; m_frame.reset(); m_expectedFiles.clear();
+     }
+ private:
+     struct DragState { unsigned serial{0}; bool ready{false}; };
+@@ -214,7 +215,7 @@
+     bool accepted() const {
+         if (!m_state || !m_state->ready || m_page->currentDragOperation()!=WebCore::DragOperation::Copy) return false;
+         auto handling=m_page->currentDragHandlingMethod();
+-        return handling==WebCore::DragHandlingMethod::UploadFile || handling==WebCore::DragHandlingMethod::NonDefault;
++        return handling==WebCore::DragHandlingMethod::UploadFile;
+     }
+     Vector<String> metadata() const {
+         Vector<String> result;
+@@ -250,6 +251,7 @@
+     URL m_url;
+     std::optional<WebCore::FrameIdentifier> m_frame;
+     unsigned m_count{0};
++    Vector<String> m_expectedFiles;
+     std::shared_ptr<DragState> m_state;
+     bool m_fixture{scarfariDropFixtureEnabled()};
+ };
+@@ -270,7 +272,7 @@
+     // This pointer is exposed only for the cursor-free controlled fixture.
+     if (scarfariDropFixtureEnabled()) SetPropW(window,scarfariDropProperty,target);
+ }
+-static void cancelScarfariDropTarget(HWND window) {
++void cancelScarfariDropTarget(HWND window) {
+     if (auto* target=scarfariDropTargets().get(window)) target->endDrag();
+ }
+ static void revokeScarfariDropTarget(HWND window) {
+@@ -386,6 +388,9 @@
+         lResult = onTimerEvent(hWnd, message, wParam, lParam, handled);
+         break;
+     case WM_SHOWWINDOW:
++#if ENABLE(DRAG_SUPPORT)
++        if (!wParam) cancelScarfariDropTarget(hWnd);
++#endif
+         lResult = onShowWindowEvent(hWnd, message, wParam, lParam, handled);
+         break;
+     case WM_SETCURSOR:
+@@ -1072,6 +1077,9 @@
+ 
+ void WebView::setIsInWindow(bool isInWindow)
+ {
++#if ENABLE(DRAG_SUPPORT)
++    if (!isInWindow) cancelScarfariDropTarget(m_window);
++#endif
+     m_isInWindow = isInWindow;
+     if (m_page)
+         m_page->activityStateDidChange(ActivityState::IsInWindow);
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -48,6 +48,9 @@
+ #endif
+ 
+ namespace WebKit {
++#if ENABLE(DRAG_SUPPORT)
++void cancelScarfariDropTarget(HWND);
++#endif
+ using namespace WebCore;
+ 
+ PageClientImpl::PageClientImpl(WebView& view)
+@@ -299,9 +302,12 @@
+     notImplemented();
+ }
+ 
+-void PageClientImpl::didCommitLoadForMainFrame(const String& /* mimeType */, bool /* useCustomContentProvider */ )
+-{
+-    notImplemented();
++void PageClientImpl::didCommitLoadForMainFrame(const String& /* mimeType */, bool useCustomContentProvider)
++{
++#if ENABLE(DRAG_SUPPORT)
++    cancelScarfariDropTarget(m_view.window());
++#endif
++    (void)useCustomContentProvider;
+ }
+ 
+ #if ENABLE(FULLSCREEN_API)
+@@ -450,7 +456,9 @@
+ 
+ void PageClientImpl::didFinishNavigation(API::Navigation*)
+ {
+-    notImplemented();
++#if ENABLE(DRAG_SUPPORT)
++    cancelScarfariDropTarget(m_view.window());
++#endif
+ }
+ 
+ void PageClientImpl::didSameDocumentNavigationForMainFrame(SameDocumentNavigationType)

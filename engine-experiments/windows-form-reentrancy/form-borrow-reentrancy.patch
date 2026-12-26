@@ -1,0 +1,29 @@
+--- a/Source/WebCore/html/HTMLFormElement.cpp
++++ b/Source/WebCore/html/HTMLFormElement.cpp
+@@ -209,16 +209,24 @@
+ void HTMLFormElement::submitImplicitly(Event& event, bool fromImplicitSubmissionTrigger)
+ {
+     unsigned submissionTriggerCount = 0;
++    RefPtr<HTMLFormControlElement> submitButton;
+     for (auto& listedElement : borrow(m_listedElements)) {
+         RefPtr formElement = dynamicDowncast<HTMLFormControlElement>(*listedElement);
+         if (!formElement)
+             continue;
+         if (formElement->isSuccessfulSubmitButton()) {
+-            formElement->dispatchSimulatedClick(&event);
+-            return;
++            submitButton = WTF::move(formElement);
++            break;
+         }
+         if (formElement->canTriggerImplicitSubmission())
+             ++submissionTriggerCount;
++    }
++
++    // The simulated click can run script that adds or removes form controls.
++    // Release the borrowed list before dispatching the reentrant DOM event.
++    if (submitButton) {
++        submitButton->dispatchSimulatedClick(&event);
++        return;
+     }
+ 
+     if (!submissionTriggerCount)

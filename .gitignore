@@ -2,6 +2,7 @@
 /obj/
 /runtime/
 /TestResults/
+
 .vs/
 *.user
 *.suo
@@ -11,11 +12,11 @@
 *.obj
 *.lib
 *.exp
+*.msi
 *.log
 *.tmp
 *.zip
 *.7z
-*.dmg
 *.sqlite*
 *.db
 *.key
