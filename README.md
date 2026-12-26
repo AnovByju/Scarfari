@@ -2,6 +2,10 @@
 
 An experimental WebKit Windows browser created by Anov Byju, with the help of Robot. This source snapshot accompanies the local v1.0.0 RC1 installer. It is not a security-cleared stable release.
 
+## Screenshot
+
+![Scarfari start page on Windows](docs/screenshots/scarfari-start-page.png)
+
 ## Layout
 - src/App — application and default-browser activation.
 - src/Browser — browser behavior and native WebKit integration.
