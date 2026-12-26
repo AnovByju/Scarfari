@@ -67,6 +67,8 @@ function AssertInstalled([string]$directory){
     if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Installed executable missing from requested path'}
     if(!(Test-Path -LiteralPath (Join-Path $directory 'coreclr.dll') -PathType Leaf)){throw 'Self-contained runtime missing'}
     if(!(Test-Path -LiteralPath $shortcut -PathType Leaf)){throw 'Start menu shortcut missing'}
+    $remembered=Get-ItemPropertyValue -Path 'HKCU:\Software\Scarfari\Installer' -Name 'InstallFolder'
+    if($remembered.TrimEnd('\') -ne $directory.TrimEnd('\')){throw 'Installer did not remember the actual install directory'}
     $registration=Get-ItemPropertyValue -Path 'HKCU:\Software\RegisteredApplications' -Name 'Scarfari'
     if($registration -ne 'Software\Scarfari\Capabilities'){throw 'Default-browser capabilities not registered'}
     $command=(Get-Item -LiteralPath 'HKCU:\Software\Classes\Scarfari.URL\shell\open\command').GetValue('')
@@ -76,7 +78,11 @@ function AssertInstalled([string]$directory){
     if((Get-Content -LiteralPath $sentinel -Raw).Trim() -ne 'preserve throughout installer tests'){throw 'User-profile sentinel changed'}
 }
 function AssertRemoved([string]$directory){
-    if(Test-Path -LiteralPath $directory){throw 'Requested install directory remains after clean uninstall'}
+    if(Test-Path -LiteralPath $directory){
+        Write-Output ('UNINSTALL LEFTOVER DIRECTORY: '+$directory)
+        Get-ChildItem -LiteralPath $directory -Force -Recurse | Select-Object -First 40 -ExpandProperty FullName | Write-Output
+        throw 'Requested install directory remains after clean uninstall'
+    }
     if(Test-Path -LiteralPath $shortcut){throw 'Start menu shortcut remains after uninstall'}
     if(Test-Path 'HKCU:\Software\Classes\Scarfari.URL'){throw 'URL registration remains after uninstall'}
     $registration=(Get-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue).Scarfari
@@ -94,7 +100,7 @@ try{
     InvokeMsi '/i' $msiA 'custom-install' $custom
     $active=$msiA
     AssertInstalled $custom
-    InvokeMsi '/i' $msiB 'same-version-upgrade' $custom
+    InvokeMsi '/i' $msiB 'same-version-upgrade'
     $active=$msiB
     AssertInstalled $custom
     if((Get-Content -LiteralPath (Join-Path $custom 'scarfari-installed.marker') -Raw).Trim() -ne 'fixture B'){throw 'Upgrade did not replace the packaged marker'}
