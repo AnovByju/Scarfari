@@ -26,6 +26,8 @@ $exe=Join-Path $app 'Scarfari.exe'
 $webExe=Join-Path $app 'WebKitWebProcess.exe'
 $report=Join-Path $work 'navigation-fixture.txt'
 $tokenReport=Join-Path $work 'renderer-tokens.json'
+$stdoutReport=Join-Path $work 'fixture-stdout.txt'
+$stderrReport=Join-Path $work 'fixture-stderr.txt'
 $profile='Scarfari.SandboxTest.'+[Guid]::NewGuid().ToString('N')
 # All process and token queries are read-only and scoped to the just-launched fixture.
 Add-Type -TypeDefinition @'
@@ -114,7 +116,7 @@ try {
         $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
         [Environment]::SetEnvironmentVariable($key,$envs[$key],'Process')
     }
-    $p=Start-Process -FilePath $exe -WorkingDirectory $app -ArgumentList @('--navigation-check',('"'+$report+'"')) -WindowStyle Hidden -PassThru
+    $p=Start-Process -FilePath $exe -WorkingDirectory $app -ArgumentList @('--navigation-check',('"'+$report+'"')) -WindowStyle Hidden -RedirectStandardOutput $stdoutReport -RedirectStandardError $stderrReport -PassThru
     $timer=[Diagnostics.Stopwatch]::StartNew()
     while(!$p.HasExited -and $timer.Elapsed.TotalSeconds -lt 90) {
         $id=$p.Id
@@ -159,6 +161,19 @@ finally {
         Failure=$failure
     }
     $evidence | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tokenReport -Encoding utf8
+}
+# Only print bounded synthetic-run evidence on a disposable hosted Windows
+# runner. Locally, the original reports remain in staging for private review.
+if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
+    if($null -ne $p -and $p.HasExited){Write-Output "Navigation fixture process exit code: $($p.ExitCode)"}
+    Write-Output "Observed renderers: $($seen.Count); token evidence:"
+    Get-Content -LiteralPath $tokenReport -Tail 70 | ForEach-Object {Write-Output ("fixture: " + $_.Substring(0,[Math]::Min($_.Length,1200)))}
+    foreach($path in @($report,$stdoutReport,$stderrReport)){
+        Write-Output "Fixture evidence: $([IO.Path]::GetFileName($path))"
+        if(Test-Path -LiteralPath $path){
+            Get-Content -LiteralPath $path -Tail 40 | ForEach-Object {Write-Output ("fixture: " + $_.Substring(0,[Math]::Min($_.Length,1200)))}
+        }else{Write-Output 'Fixture report not created.'}
+    }
 }
 if($failure){throw $failure}
 Write-Output 'PASS: experimental WebContent token and synthetic navigation. Not a complete sandbox qualification.'
