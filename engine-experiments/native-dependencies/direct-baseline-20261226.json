@@ -1,0 +1,498 @@
+{
+  "webkit_revision": "47c7a5771df7f7cb01f3a7b7b618600ae120544e",
+  "scope": "direct vcpkg declared dependencies only, not binary SBOM",
+  "selected_features": [
+    "web",
+    "jpeg-xl",
+    "lcms",
+    "skia",
+    "woff2"
+  ],
+  "packages": [
+    {
+      "name": "brotli",
+      "baseline": {
+        "baseline": "1.2.0",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/brotli/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.2.0",
+      "declared_license": "MIT",
+      "homepage": "https://github.com/google/brotli",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "curl",
+      "baseline": {
+        "baseline": "8.23.0",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/WebKitForWindows/WebKitRequirements/9a80b82f283a1d69ffdc64e32536627ae738a65b/ports/curl/vcpkg.json",
+      "registry_commit": "9a80b82f283a1d69ffdc64e32536627ae738a65b",
+      "declared_version": "8.23.0",
+      "declared_license": null,
+      "homepage": "https://curl.se/",
+      "port_version": 0,
+      "dependencies": [
+        "brotli",
+        "nghttp2",
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        },
+        "zlib"
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "expat",
+      "baseline": {
+        "baseline": "2.9.0",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/expat/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "2.9.0",
+      "declared_license": "MIT AND CC0-1.0",
+      "homepage": "https://github.com/libexpat/libexpat",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "harfbuzz",
+      "baseline": {
+        "baseline": "14.5.1",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/harfbuzz/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "14.5.1",
+      "declared_license": "MIT-Modern-Variant AND MIT",
+      "homepage": "https://github.com/harfbuzz/harfbuzz",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-tool-meson",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "icu",
+      "baseline": {
+        "baseline": "77.1.0",
+        "port-version": 3
+      },
+      "manifest_url": "https://raw.githubusercontent.com/WebKitForWindows/WebKitRequirements/9a80b82f283a1d69ffdc64e32536627ae738a65b/ports/icu/vcpkg.json",
+      "registry_commit": "9a80b82f283a1d69ffdc64e32536627ae738a65b",
+      "declared_version": "77.1.0",
+      "declared_license": "ICU",
+      "homepage": "http://site.icu-project.org",
+      "port_version": 3,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "lcms",
+      "baseline": {
+        "baseline": "2.19.1",
+        "port-version": 1
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/lcms/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "2.19.1",
+      "declared_license": "MIT",
+      "homepage": "https://github.com/mm2/Little-CMS",
+      "port_version": 1,
+      "dependencies": [
+        {
+          "name": "vcpkg-tool-meson",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libjpeg-turbo",
+      "baseline": {
+        "baseline": "3.2.0",
+        "port-version": 1
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libjpeg-turbo/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "3.2.0",
+      "declared_license": "BSD-3-Clause AND IJG",
+      "homepage": "https://libjpeg-turbo.org/",
+      "port_version": 1,
+      "dependencies": [
+        "libspng",
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        },
+        "zlib"
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libjxl",
+      "baseline": {
+        "baseline": "0.12.0",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libjxl/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "0.12.0",
+      "declared_license": "BSD-3-Clause",
+      "homepage": "https://github.com/libjxl/libjxl",
+      "port_version": 0,
+      "dependencies": [
+        "brotli",
+        "highway",
+        "lcms",
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libpng",
+      "baseline": {
+        "baseline": "1.6.59",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libpng/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.6.59",
+      "declared_license": "libpng-2.0",
+      "homepage": "https://github.com/pnggroup/libpng",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-get-vars",
+          "host": true,
+          "platform": "arm & android"
+        },
+        "zlib"
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libpsl",
+      "baseline": {
+        "baseline": "0.21.5",
+        "port-version": 1
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libpsl/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "0.21.5",
+      "declared_license": "MIT",
+      "homepage": "https://rockdaboot.github.io/libpsl/",
+      "port_version": 1,
+      "dependencies": [
+        {
+          "name": "vcpkg-tool-meson",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libressl",
+      "baseline": {
+        "baseline": "4.3.3",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libressl/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "4.3.3",
+      "declared_license": null,
+      "homepage": "https://www.libressl.org",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libwebp",
+      "baseline": {
+        "baseline": "1.6.0",
+        "port-version": 2
+      },
+      "manifest_url": "https://raw.githubusercontent.com/WebKitForWindows/WebKitRequirements/9a80b82f283a1d69ffdc64e32536627ae738a65b/ports/libwebp/vcpkg.json",
+      "registry_commit": "9a80b82f283a1d69ffdc64e32536627ae738a65b",
+      "declared_version": "1.6.0",
+      "declared_license": "BSD-3-Clause",
+      "homepage": "https://github.com/webmproject/libwebp",
+      "port_version": 2,
+      "dependencies": [
+        {
+          "name": "libwebp",
+          "default-features": false,
+          "features": [
+            "unicode"
+          ],
+          "platform": "windows"
+        },
+        {
+          "name": "libwebp",
+          "default-features": false,
+          "features": [
+            "simd"
+          ],
+          "platform": "osx & x64"
+        },
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libxml2",
+      "baseline": {
+        "baseline": "2.15.4",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libxml2/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "2.15.4",
+      "declared_license": "MIT",
+      "homepage": "https://gitlab.gnome.org/GNOME/libxml2/-/wikis/home",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "libxslt",
+      "baseline": {
+        "baseline": "1.1.45",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/libxslt/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.1.45",
+      "declared_license": null,
+      "homepage": "https://github.com/GNOME/libxslt",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "libxml2",
+          "default-features": false
+        },
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "nghttp2",
+      "baseline": {
+        "baseline": "1.70.0",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/nghttp2/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.70.0",
+      "declared_license": "MIT",
+      "homepage": "https://github.com/nghttp2/nghttp2",
+      "port_version": 0,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "nghttp3",
+      "baseline": {
+        "baseline": "1.18.0",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/nghttp3/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.18.0",
+      "declared_license": "MIT",
+      "homepage": "https://github.com/ngtcp2/nghttp3",
+      "port_version": 0,
+      "dependencies": [
+        "sfparse",
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "ngtcp2",
+      "baseline": {
+        "baseline": "1.25.0",
+        "port-version": 1
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/ngtcp2/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.25.0",
+      "declared_license": "MIT",
+      "homepage": "https://github.com/ngtcp2/ngtcp2",
+      "port_version": 1,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "sqlite3",
+      "baseline": {
+        "baseline": "3.53.4",
+        "port-version": 2
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/sqlite3/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "3.53.4",
+      "declared_license": "blessing",
+      "homepage": "https://sqlite.org/",
+      "port_version": 2,
+      "dependencies": [
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        },
+        {
+          "name": "vcpkg-cmake-config",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "woff2",
+      "baseline": {
+        "baseline": "1.0.2",
+        "port-version": 5
+      },
+      "manifest_url": "https://raw.githubusercontent.com/microsoft/vcpkg/7d5f3c6241729acbbb7774f54bf687429aaf6492/ports/woff2/vcpkg.json",
+      "registry_commit": "7d5f3c6241729acbbb7774f54bf687429aaf6492",
+      "declared_version": "1.0.2",
+      "declared_license": null,
+      "homepage": null,
+      "port_version": 5,
+      "dependencies": [
+        "brotli",
+        {
+          "name": "vcpkg-cmake",
+          "host": true
+        }
+      ],
+      "version_matches_baseline": true
+    },
+    {
+      "name": "zlib",
+      "baseline": {
+        "baseline": "zlib-ng",
+        "port-version": 0
+      },
+      "manifest_url": "https://raw.githubusercontent.com/WebKitForWindows/WebKitRequirements/9a80b82f283a1d69ffdc64e32536627ae738a65b/ports/zlib/vcpkg.json",
+      "registry_commit": "9a80b82f283a1d69ffdc64e32536627ae738a65b",
+      "declared_version": "zlib-ng",
+      "declared_license": "Zlib",
+      "homepage": "https://github.com/zlib-ng/zlib-ng",
+      "port_version": 0,
+      "dependencies": [
+        "zlib-ng"
+      ],
+      "version_matches_baseline": true
+    }
+  ]
+}

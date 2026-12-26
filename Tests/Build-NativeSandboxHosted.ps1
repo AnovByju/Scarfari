@@ -28,8 +28,31 @@ git -C $source sparse-checkout set --no-cone '/*' '!/LayoutTests/' '!/JSTests/' 
 git -C $source fetch --depth=1 --filter=blob:none origin $revision; CheckExit 'fetch pinned source'
 git -C $source checkout --detach FETCH_HEAD; CheckExit 'checkout native source'
 if((git -C $source rev-parse HEAD).Trim() -ne $revision){throw 'Engine source revision mismatch'}
-foreach($name in @('01-explicit-ipc-handle-list.patch','02-web-content-appcontainer-experiment.patch')){
-    $patch=Join-Path $repo "engine-experiments/windows-sandbox/$name"
+# Hosted Windows checkout may translate the patch files' line endings.
+# Normalize only CRLF to LF and require exact previously verified bytes;
+# never use git apply --ignore-whitespace to accept a mismatched source.
+function ExactLfCopy([string]$inputFile,[string]$outputFile,[string]$expected) {
+    $content=[IO.File]::ReadAllText($inputFile).Replace("`r`n","`n")
+    [IO.File]::WriteAllText($outputFile,$content,[Text.UTF8Encoding]::new($false))
+    $actual=(Get-FileHash -LiteralPath $outputFile -Algorithm SHA256).Hash
+    if($actual -ne $expected){throw "Exact LF content mismatch for $([IO.Path]::GetFileName($inputFile)): $actual"}
+}
+$nativeSources=@{
+    'Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp'='3206434de87a7bb9cf1a4f082d66ae419b973cf11a38f1666dd0fa4f0db8b89a'
+    'Source/WebKit/Platform/IPC/win/ConnectionWin.cpp'='e9a3b95daf9860875be5f2caa17f05b9685db85807fa73495ef0ca86e5097364'
+}
+foreach($name in $nativeSources.Keys){
+    $file=Join-Path $source $name
+    ExactLfCopy $file $file $nativeSources[$name]
+}
+$patches=[ordered]@{
+    '01-explicit-ipc-handle-list.patch'='b10e96e1506ed242a7198ae9cbe10e25ec144840cce96467e1845287ec6055ac'
+    '02-web-content-appcontainer-experiment.patch'='757f21204ad9f3cf23b2e4e7b032043c57d3b4bff3d67858fb38152e8682bf96'
+}
+foreach($name in $patches.Keys){
+    $original=Join-Path $repo "engine-experiments/windows-sandbox/$name"
+    $patch=Join-Path $work $name
+    ExactLfCopy $original $patch $patches[$name]
     git -C $source apply --check $patch; CheckExit "patch check $name"
     git -C $source apply $patch; CheckExit "patch apply $name"
     Write-Output "$name SHA256=$((Get-FileHash $patch -Algorithm SHA256).Hash)"
@@ -81,10 +104,15 @@ try {
     # Disable test-only components for the first runtime build, retain the
     # upstream Windows graphics and video configuration. No claim that this
     # matches our unpublished local media-specific build.
-    perl Tools/Scripts/build-webkit --win --release --generate-project-only --cmakeargs='-DENABLE_API_TESTS=OFF -DENABLE_LAYOUT_TESTS=OFF -DENABLE_MINIBROWSER=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
+    $overlay=(Join-Path $repo 'engine-experiments/native-dependencies/overlay-ports').Replace('\','/')
+    $argsForCmake='-DENABLE_API_TESTS=OFF -DENABLE_LAYOUT_TESTS=OFF -DENABLE_MINIBROWSER=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DVCPKG_OVERLAY_PORTS="'+$overlay+'"'
+    perl Tools/Scripts/build-webkit --win --release --generate-project-only "--cmakeargs=$argsForCmake"
     CheckExit 'WebKit configure with pinned source and vcpkg'
 }finally{Pop-Location}
 if(!(Test-Path (Join-Path $build 'build.ninja'))){throw 'Expected Ninja build files were not generated'}
+$installedCurlVersion=Join-Path $build 'vcpkg_installed/x64-windows-webkit/share/curl/version'
+if(!(Test-Path -LiteralPath $installedCurlVersion) -or (Get-Content -LiteralPath $installedCurlVersion -Raw).Trim() -ne '8.24.0'){throw 'Resolved native curl must be the verified 8.24.0 overlay.'}
+Write-Output 'Resolved native curl 8.24.0 overlay.'
 Write-Output "Free after configure: $(FreeGiB) GiB"
 # Start with actual patched native translation units, when separately addressable.
 # If unified compilation is enabled, locate generated files that include them.
