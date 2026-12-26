@@ -95,6 +95,24 @@ foreach($tool in @('perl','python','ruby','cmake','ninja','clang-cl','gperf')){
 if(!$env:VCPKG_ROOT -or !(Test-Path (Join-Path $env:VCPKG_ROOT 'vcpkg.exe'))){
     if(Test-Path 'C:\vcpkg\vcpkg.exe'){$env:VCPKG_ROOT='C:\vcpkg'}else{throw 'Hosted vcpkg installation not found'}
 }
+# The exact pinned libpsl data URL intermittently returned HTTP 503 in CI.
+# Pre-stage the same upstream data using its official Git repository. Both the
+# commit and registry SHA512 are checked; vcpkg still verifies its own hash.
+$pslRevision='0ed17ee161ed2ae551c78f3b399ac8f2724d2154'
+$pslExpected='7969c40b0600baf2786af0e6503b4282d487b6603418c41f28c3b39e9cd9320ac66c0d2e8fbfa2b794e461f26843e3479d60ec24ac5c0990fe8f0c6bfaeee69d'
+$pslSource=Join-Path $work 'psl'
+New-Item -ItemType Directory -Path $pslSource | Out-Null
+git -C $pslSource init --quiet; CheckExit 'PSL git init'
+git -C $pslSource config core.autocrlf false; CheckExit 'PSL LF source config'
+git -C $pslSource fetch --quiet --depth=1 https://github.com/publicsuffix/list.git $pslRevision; CheckExit 'fetch pinned public suffix list'
+git -C $pslSource checkout --quiet --detach FETCH_HEAD; CheckExit 'checkout pinned public suffix list'
+if((git -C $pslSource rev-parse HEAD).Trim() -ne $pslRevision){throw 'PSL commit mismatch'}
+$pslFile=Join-Path $pslSource 'public_suffix_list.dat'
+if((Get-FileHash -LiteralPath $pslFile -Algorithm SHA512).Hash -ne $pslExpected){throw 'Pinned PSL SHA512 mismatch'}
+$env:VCPKG_DOWNLOADS=Join-Path $work 'vcpkg-downloads'
+New-Item -ItemType Directory -Path $env:VCPKG_DOWNLOADS | Out-Null
+Copy-Item -LiteralPath $pslFile -Destination (Join-Path $env:VCPKG_DOWNLOADS 'libpsl-public_suffix_list-0ed17e.dat')
+Write-Output 'Pinned public suffix list source verified by commit and SHA512.'
 $env:WEBKIT_OUTPUTDIR=$buildRoot
 $env:VCPKG_BINARY_SOURCES='clear'
 $env:VCPKG_MAX_CONCURRENCY='2'
