@@ -8,11 +8,15 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        string? result = args.Length == 2 && args[0] is "--smoke" or "--search-check" or "--perf-check" or "--blank-check" or "--video-check" or "--youtube-check" or "--website-dark-check" or "--public-video-check" or "--direct-url-check" or "--edge-video-check" or "--sidebar-motion-check" or "--start-input-check" or "--settings-check" or "--search-popup-check" or "--crash-log-check" or "--wallpaper-resize-check" or "--dark-glass-check" or "--overview-style-check" or "--navigation-check" or "--tahoe-chrome-check" or "--renderer-recovery-check" or "--preview-session-check" or "--input-panel-check" or "--save-sheet-check" or "--download-feedback-check" ? Path.GetFullPath(args[1]) : null;
+        string? result = args.Length == 2 && args[0] is "--smoke" or "--search-check" or "--perf-check" or "--blank-check" or "--video-check" or "--youtube-check" or "--website-dark-check" or "--public-video-check" or "--direct-url-check" or "--sidebar-motion-check" or "--start-input-check" or "--settings-check" or "--search-popup-check" or "--crash-log-check" or "--wallpaper-resize-check" or "--dark-glass-check" or "--overview-style-check" or "--navigation-check" or "--tahoe-chrome-check" or "--renderer-recovery-check" or "--preview-session-check" or "--input-panel-check" or "--save-sheet-check" or "--download-feedback-check" ? Path.GetFullPath(args[1]) : null;
         IsAutomatedFixture = result is not null;
         bool installed=false;
         var phase = CrashDiagnostics.Area.Startup;
         try {
+            if (args.Length == 2 && args[0] == "--edge-video-check") {
+                File.WriteAllText(Path.GetFullPath(args[1]), "Retired comparison fixture. Use --youtube-check to test native WebKit.");
+                return 2;
+            }
             if (args.FirstOrDefault() == "--crash-log-check" && result is not null) {
                 CrashDiagnosticsFixture.Run(result);
                 return 0;
@@ -36,7 +40,7 @@ internal static class Program
             var dashboard = Browser.DashboardAddress(args);
             var direct = args.Length == 1 && Uri.TryCreate(args[0],UriKind.Absolute,out var uri) &&
                 uri.Scheme is "http" or "https" && uri.Host.Length > 0 && uri.UserInfo.Length == 0 ? uri.AbsoluteUri : null;
-            using var window = new Browser(result, args.Length == 2 && args[0] == "--search-check", args.Length == 2 && args[0] == "--perf-check", args.Length == 2 && args[0] == "--blank-check", args.Length == 2 && args[0] == "--video-check", args.Length == 2 && args[0] == "--youtube-check", args.Length == 2 && args[0] == "--website-dark-check", args.Length == 1 && args[0] is "--sidekick" or "--sidechick", args.Length == 2 && args[0] == "--public-video-check", dashboard?.AbsoluteUri ?? direct, args.Length == 2 && args[0] == "--direct-url-check", args.Length == 2 && args[0] == "--edge-video-check", args.Length == 2 && args[0] == "--sidebar-motion-check", args.Length == 2 && args[0] == "--start-input-check", args.Length == 2 && args[0] == "--settings-check", args.Length == 2 && args[0] == "--search-popup-check", args.Length == 2 && args[0] == "--wallpaper-resize-check", args.Length == 2 && args[0] == "--dark-glass-check", args.Length == 2 && args[0] == "--overview-style-check", args.Length == 2 && args[0] == "--navigation-check",args.Length == 2 && args[0] == "--tahoe-chrome-check",args.Length == 2 && args[0] == "--renderer-recovery-check", args.Length == 2 && args[0] == "--preview-session-check",args.Length == 2 && args[0] == "--input-panel-check");
+            using var window = new Browser(result, args.Length == 2 && args[0] == "--search-check", args.Length == 2 && args[0] == "--perf-check", args.Length == 2 && args[0] == "--blank-check", args.Length == 2 && args[0] == "--video-check", args.Length == 2 && args[0] == "--youtube-check", args.Length == 2 && args[0] == "--website-dark-check", args.Length == 1 && args[0] is "--sidekick" or "--sidechick", args.Length == 2 && args[0] == "--public-video-check", dashboard?.AbsoluteUri ?? direct, args.Length == 2 && args[0] == "--direct-url-check", args.Length == 2 && args[0] == "--sidebar-motion-check", args.Length == 2 && args[0] == "--start-input-check", args.Length == 2 && args[0] == "--settings-check", args.Length == 2 && args[0] == "--search-popup-check", args.Length == 2 && args[0] == "--wallpaper-resize-check", args.Length == 2 && args[0] == "--dark-glass-check", args.Length == 2 && args[0] == "--overview-style-check", args.Length == 2 && args[0] == "--navigation-check",args.Length == 2 && args[0] == "--tahoe-chrome-check",args.Length == 2 && args[0] == "--renderer-recovery-check", args.Length == 2 && args[0] == "--preview-session-check",args.Length == 2 && args[0] == "--input-panel-check");
             if (dashboard is not null) window.EnableBuildDashboard(dashboard);
             phase = CrashDiagnostics.Area.Browser;
             ScarfariWindows.Run(window,restore:args.Length==0 || ScarfariProfiles.IsCustom,fixture:result is not null,activation:activation);
@@ -120,29 +124,18 @@ internal sealed partial class Browser : Form, IMessageFilter
     private readonly DateTime _deadline = DateTime.UtcNow.AddSeconds(35);
     private IntPtr _context, _store;
     private Tab? _active;
-    private readonly Dictionary<Tab,VideoSurface> _videoViews = new();
-    private Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment>? _videoEnvironment;
-    private VideoSurface? ActiveVideo => _active is { } tab && _videoViews.TryGetValue(tab,out var video) ? video : null;
     private string DisplayedAddress(Tab? tab) => tab is null ? "" :
-        _videoViews.TryGetValue(tab,out var video) ? video.Address :
         tab.RestoreAddress is { } pending ? pending :
         tab.ShowsSharedStart || tab.Page == IntPtr.Zero ? "" : tab.ReadAddressForShell();
-    private void ReleaseVideo(Tab tab)
-    {
-        if (!_videoViews.Remove(tab,out var video)) return;
-        video.Dispose();
-        tab.Strip.Video = false;
-    }
     private readonly BlankTabCheck? _blankCheck;
     private readonly AdaptiveVideoCheck? _videoCheck;
     private readonly YouTubePlaybackCheck? _youtubeCheck;
-    private readonly EdgeVideoCheck? _edgeVideoCheck;
     private readonly PublicVideoCheck? _publicVideoCheck;
     private readonly bool _directOpenCheck;
     private bool _directHistoryProbed;
     private readonly WebsiteAppearanceCheck? _appearanceCheck;
-    private bool UseSharedStart => _previewSessionCheck || _overviewStyleCheck || _darkGlassCheck || _wallpaperResizeCheck || _sidebarMotionCheck || _edgeVideoCheck is not null || _inputCheck || _smoke is null || _blankCheck is not null || _navigationCheck is not null || _tahoeChromeCheck;
-    private Tab? DisplayedTab => ActiveVideo is not null || _active?.ShowsSharedStart == true ? null : _active;
+    private bool UseSharedStart => _previewSessionCheck || _overviewStyleCheck || _darkGlassCheck || _wallpaperResizeCheck || _sidebarMotionCheck || _inputCheck || _smoke is null || _blankCheck is not null || _navigationCheck is not null || _tahoeChromeCheck;
+    private Tab? DisplayedTab => _active?.ShowsSharedStart == true ? null : _active;
     private int _stage, _backgroundPoll;
     private readonly NavigationVisualCheck? _navigationCheck;
     private readonly bool _tahoeChromeCheck;
@@ -165,7 +158,7 @@ internal sealed partial class Browser : Form, IMessageFilter
     internal int SmokeExitCode { get; private set; }
     private static string Home => StartPage.Html;
 
-    public Browser(string? smoke, bool searchCheck = false, bool perfCheck = false, bool blankCheck = false, bool videoCheck = false, bool youtubeCheck = false, bool appearanceCheck = false, bool showSidechick = false, bool publicVideoCheck = false, string? initialAddress = null, bool directOpenCheck = false, bool edgeVideoCheck = false, bool sidebarMotionCheck = false, bool inputCheck = false,bool settingsCheck=false,bool searchPopupCheck=false,bool wallpaperResizeCheck=false,bool darkGlassCheck=false,bool overviewStyleCheck=false,bool navigationCheck=false,bool tahoeChromeCheck=false,bool rendererRecoveryCheck=false,bool previewSessionCheck=false,bool inputDebugCheck=false)
+    public Browser(string? smoke, bool searchCheck = false, bool perfCheck = false, bool blankCheck = false, bool videoCheck = false, bool youtubeCheck = false, bool appearanceCheck = false, bool showSidechick = false, bool publicVideoCheck = false, string? initialAddress = null, bool directOpenCheck = false, bool sidebarMotionCheck = false, bool inputCheck = false,bool settingsCheck=false,bool searchPopupCheck=false,bool wallpaperResizeCheck=false,bool darkGlassCheck=false,bool overviewStyleCheck=false,bool navigationCheck=false,bool tahoeChromeCheck=false,bool rendererRecoveryCheck=false,bool previewSessionCheck=false,bool inputDebugCheck=false)
     {
         _smoke = smoke;
         _wallpaperResizeCheck = wallpaperResizeCheck;
@@ -184,7 +177,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         _sidebarMotionCheck=sidebarMotionCheck;
         _previewSessionCheck=previewSessionCheck;
         _inputDebugCheck=inputDebugCheck;
-        if (edgeVideoCheck) _edgeVideoCheck = new();
         if(publicVideoCheck) _publicVideoCheck=new PublicVideoCheck();
         if (appearanceCheck) _appearanceCheck = new WebsiteAppearanceCheck();
         _directOpenCheck=directOpenCheck;
@@ -241,7 +233,7 @@ internal sealed partial class Browser : Form, IMessageFilter
         _home.AppearanceChanged += () => { _overviewHomePreview?.Dispose(); _overviewHomePreview=null; if (_home.Visible) UpdateChrome(true,false,""); };
         _home.OpenViewed+=OpenRecentViewed;
         _home.Open += address => {
-            if (_showOverview || !_home.Visible || ActiveVideo is not null || _active is not { ShowsSharedStart:true } tab) return;
+            if (_showOverview || !_home.Visible || _active is not { ShowsSharedStart:true } tab) return;
             NavigateTab(tab, _blankCheck is not null && address == StartPage.Favorites[0].Url ? _blankCheck.Address : address);
             FocusPage();
         };
@@ -706,7 +698,6 @@ internal sealed partial class Browser : Form, IMessageFilter
     {
         CloseReaderView();
         ClosePageFind();
-        if (ActiveVideo is { } video) { video.ReloadOrStop(); return; }
         if (_active is null || _active.ShowsSharedStart) return;
         if (TryRecoverTabNavigation(_active)) return;
         if (_toolbar.IsLoading) _active.StopPageLoad();
@@ -988,7 +979,7 @@ internal sealed partial class Browser : Form, IMessageFilter
         if (_smoke is null) _toolbar.RefreshRefraction(IntPtr.Zero, null, suspended: true);
         Bitmap? sharedStart=null;
         if (!reversing) _overview.SetEntries(_items.Select(tab => {
-            var preview = tab.ShowsSharedStart && !_videoViews.ContainsKey(tab)
+            var preview = tab.ShowsSharedStart
                 ? tab==_active && homePreview is not null ? (Bitmap)homePreview.Clone()
                     : homePreview is not null ? (sharedStart ??= Thumbnail(homePreview))
                     : _overviewHomePreview is {} startImage ? (sharedStart ??= (Bitmap)startImage.Clone()) : null
@@ -1010,7 +1001,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         if(opening && !reversing){
             if(_active is { } priorTab && !priorTab.ShowsSharedStart)priorTab.SetPresented(false);
             if(_home.Visible)_home.Visible=false;
-            if(ActiveVideo is {} priorVideo)priorVideo.Host.Visible=false;
         }
         _overview.Visible=true;
         _tabs.Visible=false;
@@ -1246,11 +1236,7 @@ internal sealed partial class Browser : Form, IMessageFilter
             session=inherited; LoginWindowClient.Retain(session.Context); LoginWindowClient.Retain(session.Store);
         } else session=privateTab?CreatePrivateTabSession():(_context,_store);
         var tab = pendingTab = new Tab(content, session.Context, session.Store, () => _batchingViewport || WindowState == FormWindowState.Minimized ||
-            (_sidebarMotion.Enabled && ReferenceEquals(pendingTab,_sidebarViewportTab)), _searchCheck, freshStart: UseSharedStart, acceleratedForCheck: _youtubeCheck?.Accelerated == true || (_navigationCheck is not null && Environment.GetEnvironmentVariable("SCARFARI_QA_NATIVE_COMPOSITING") == "1"), miniBrowserMediaForCheck: _youtubeCheck?.MiniBrowserMedia == true, routeVideo: url => {
-            if (pendingTab is not { } target || !UsesEdgeVideoFixture(url,privateTab)) return false;
-            BeginInvoke((Action)(() => { if (_items.Contains(target) && !IsDisposed) RouteVideo(target,url); }));
-            return true;
-        }, nativeSearchAgent: _navigationCheck is not null && Environment.GetEnvironmentVariable("SCARFARI_QA_NATIVE_SEARCH_AGENT") == "1",
+            (_sidebarMotion.Enabled && ReferenceEquals(pendingTab,_sidebarViewportTab)), _searchCheck, freshStart: UseSharedStart, acceleratedForCheck: _youtubeCheck?.Accelerated == true || (_navigationCheck is not null && Environment.GetEnvironmentVariable("SCARFARI_QA_NATIVE_COMPOSITING") == "1"), miniBrowserMediaForCheck: _youtubeCheck?.MiniBrowserMedia == true, nativeSearchAgent: _navigationCheck is not null && Environment.GetEnvironmentVariable("SCARFARI_QA_NATIVE_SEARCH_AGENT") == "1",
             preferredDark: !ThemeCrossfade.SettingsLight(CurrentLook.Theme), youtubeAdFilter: _adGuardRequested);
         tab.SetSecuritySettings(_preferences.JavaScriptEnabled,(uri,afterRequest,finish)=>QueueHttpWarning(tab,uri,afterRequest,finish));
         tab.SetWebsiteFullscreenReceiver(enabled => WebsiteFullscreenChanged(tab, enabled));
@@ -1267,16 +1253,14 @@ internal sealed partial class Browser : Form, IMessageFilter
             if (initialAddress is not null) tab.Label.Text=AddressDisplay(initialAddress,false);
             return;
         }
-        if (initialAddress is not null && !UsesEdgeVideoFixture(initialAddress,privateTab)) tab.BeginVisitFromStart(initialAddress);
+        if (initialAddress is not null) tab.BeginVisitFromStart(initialAddress);
         if(background && _active is not null) {
             _tabs.Visible=(!_fullscreen || _fullscreenChromeVisible) && !_showOverview && !_overviewClosing && ShowTabStrip;
-            if(initialAddress is not null && UsesEdgeVideoFixture(initialAddress,privateTab)) tab.RestoreAddress=initialAddress;
             _tabs.EnsureSelectionVisible();
             if(_sidebar.Visible)RefreshSidebar();
             return;
         }
         SelectTab(tab);
-        if (initialAddress is not null && UsesEdgeVideoFixture(initialAddress,privateTab)) NavigateTab(tab,initialAddress);
         if (!tab.IsFreshStart && initialAddress is null) LoadHome(tab);
         if (focus) _toolbar.FocusAddress(selectAll: true);
     }
@@ -1343,7 +1327,7 @@ internal sealed partial class Browser : Form, IMessageFilter
     private void UpdatePagePresentation()
     {
         var visible = _showOverview ? null : DisplayedTab;
-        bool home = !_showOverview && ActiveVideo is null && _active?.ShowsSharedStart == true;
+        bool home = !_showOverview && _active?.ShowsSharedStart == true;
         // Present the incoming surface before hiding the old one so the dark
         // host panel is never the only visible control during a tab change.
         if (home) {
@@ -1358,13 +1342,8 @@ internal sealed partial class Browser : Form, IMessageFilter
             visible.SetPresented(!ReaderViewIsOpen && !visible.RendererStopped);
             if(!ReaderViewIsOpen && !_overviewClosing)visible.Host.BringToFront();
         }
-        if (!_showOverview && ActiveVideo is { } activeVideo) {
-            activeVideo.Host.Visible = true;
-            if(!_overviewClosing)activeVideo.Host.BringToFront();
-        }
         if (!home) _home.Visible = false;
         foreach (var item in _items) if (item != visible) item.SetPresented(false);
-        foreach (var (tab,video) in _videoViews) video.Host.Visible = !_showOverview && tab == _active;
         if (home) _active!.Label.Text = StartTitle(_active!);
         if(_overviewClosing) _overview.BringToFront();
         if(ReaderViewIsOpen)_readerPanel!.BringToFront();
@@ -1379,9 +1358,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         EndMediaForTab(tab);
         if(_active==tab){CloseReaderView();ClosePageFind();}
         ForgetWebsiteChromeSnapshot(tab);
-        if (RouteVideo(tab,url)) return;
-        bool wasVideo = _videoViews.ContainsKey(tab);
-        if (wasVideo) ReleaseVideo(tab);
         if (_active == tab) _previewCaptureAfter = Environment.TickCount64 + 1200;
         if (tab.ShowsSharedStart) {
             tab.BeginVisitFromStart(url);
@@ -1394,46 +1370,14 @@ internal sealed partial class Browser : Form, IMessageFilter
             if (_navigationCheck is not null && Environment.GetEnvironmentVariable("SCARFARI_QA_FRESH_CROSS_SITE")=="1")
                 tab.TryFreshCrossSiteView(url);
             tab.Load(url);
-            if (recovering || wasVideo || tab.ViewGeneration!=before) UpdatePagePresentation();
+            if (recovering || tab.ViewGeneration!=before) UpdatePagePresentation();
         }
         if (_active == tab) {
             var currentAddress=DisplayedAddress(tab);
             RefreshAddress(knownAddress:currentAddress);
             var shareable=Uri.TryCreate(currentAddress,UriKind.Absolute,out var address) && address.Scheme is "https" or "http";
-            UpdateNavigationIndicator(tab,ActiveVideo,shareable);
+            UpdateNavigationIndicator(tab,shareable);
         }
-    }
-
-    // Normal browsing always uses WebKit. Keep the legacy adapter reachable
-    // only in explicit comparison fixtures, never because a site redirected.
-    private bool UsesEdgeVideoFixture(string address,bool privateTab) =>
-        !privateTab && _smoke is not null && _edgeVideoCheck is not null && VideoSurface.Routes(address);
-
-    private bool RouteVideo(Tab tab,string address)
-    {
-        if (!UsesEdgeVideoFixture(address,HasPrivateTab(tab))) return false;
-        if (_videoViews.TryGetValue(tab,out var current)) current.Navigate(address);
-        else {
-            var video = new VideoSurface(address) { QueueBrowserShortcut=QueueVideoShortcut };
-            _videoViews.Add(tab,video);
-            video.Host.Visible = false;
-            _area.Controls.Add(video.Host);
-            UpdatePagePresentation();
-            _ = video.StartAsync(_videoEnvironment ??= VideoSurface.CreateEnvironment(),
-                url => BeginInvoke((Action)(() => {
-                    if (!_items.Contains(tab) || IsDisposed || _items.Count >= 20) return;
-                    AddTab(false);
-                    if (_active is { } next) NavigateTab(next,url);
-                })), fullscreen => {
-                    if (_active == tab && _fullscreen != fullscreen) SetFullscreen(fullscreen);
-                });
-        }
-        ClearResizeFrame();
-        tab.Strip.Video = true;
-        tab.Label.Text = "YouTube";
-        UpdatePagePresentation();
-        if (_active == tab) RefreshAddress();
-        return true;
     }
 
     private void CloseTab(Tab tab)
@@ -1446,7 +1390,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         RememberClosedTab(tab);
         _items.RemoveAt(index);
         _tabs.Visible = (!_fullscreen || _fullscreenChromeVisible) && !_showOverview && !_overviewClosing && ShowTabStrip;
-        ReleaseVideo(tab);
         if(_tabPreviews.Remove(tab,out var preview)) preview.Image.Dispose();
         ForgetSharpOverview(tab);
         if(current){ClearHistorySwipe();ClearHistoryImages();++_gestureHistoryRevision;}
@@ -1464,17 +1407,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         CloseReaderView();
         ClosePageFind();
         if (_active is not { } tab) return;
-        if (ActiveVideo is { } video) {
-            if (forward) { if (video.CanGoForward) video.GoForward(); }
-            else if (video.CanGoBack) video.GoBack();
-            else {
-                ReleaseVideo(tab);
-                UpdatePagePresentation();
-                RefreshAddress();
-                FocusPage();
-            }
-            return;
-        }
         if (tab.Page == IntPtr.Zero) return;
         bool wasStart = tab.ShowsSharedStart;
         if (forward ? tab.CanGoForward : tab.CanGoBack) ForgetWebsiteChromeSnapshot(tab);
@@ -1490,7 +1422,6 @@ internal sealed partial class Browser : Form, IMessageFilter
     private void FocusPage()
     {
         if (_home.Visible) _home.SelectNextControl(null,true,true,true,true);
-        else if (ActiveVideo is { } video) video.FocusPage();
         else if (DisplayedTab is { Window: var window } && window != IntPtr.Zero) Kit.SetFocus(window);
     }
     private void RefreshAddress(bool editing = false,string? knownAddress = null)
@@ -1584,7 +1515,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         string url=_preferences.QuickWebsiteSearch && SmartSearchFeatures.TrySite(input,_preferences.SearchWebsiteMask,out var site)
             ? site!.Target : ResolveInput(input,_preferences.SearchEngineFor(HasPrivateTab(_active)));
         if (url.Length != 0) NavigateTab(_active, url);
-        else if (ActiveVideo is not null) RefreshAddress();
         else if (!_active.ShowsSharedStart) {
             _active.ShowStart();
             UpdatePagePresentation();
@@ -1861,16 +1791,6 @@ internal sealed partial class Browser : Form, IMessageFilter
             } else if(DateTime.UtcNow>_deadline) FinishSmoke($"FAIL: motion incomplete in phase {_sidebarTestPhase}",1);
             return;
         }
-        if (_edgeVideoCheck is { } edge && _active is { } edgeTab) {
-            if (ActiveVideo is null) RouteVideo(edgeTab,EdgeVideoCheck.Address);
-            UpdateActiveChrome();
-            if (edge.Tick(ActiveVideo) is { } result) {
-                var tint=ActiveVideo?.HeaderColor;
-                bool match=tint.HasValue && _toolbar.Palette.Frame.ToArgb()==tint.Value.ToArgb();
-                FinishSmoke(result.Text + $"\nPage header={tint}; top bar={_toolbar.Palette.Frame}; match={match}",match ? result.Exit : 3);
-            }
-            return;
-        }
         if (_publicVideoCheck is { } publicVideo && _active is { } publicTab) {
             if (publicVideo.Tick(publicTab) is { } publicReport) FinishSmoke(publicReport.Text,publicReport.Exit);
             return;
@@ -1945,12 +1865,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         foreach (var tab in _items) {
             if (tab != _active && !pollBackground) continue;
             if (_smoke is null && tab != _active) tab.SleepUnusedStartPage();
-            if (_videoViews.TryGetValue(tab,out var videoTab)) {
-                string titleVideo=videoTab.Title;
-                if (titleVideo.Length > 180) titleVideo=titleVideo[..180];
-                if (tab.Label.Text != titleVideo) { tab.Label.Text=titleVideo; titleChanged=true; }
-                continue;
-            }
             if (tab.Page == IntPtr.Zero) {
                 if (tab.ShowsSharedStart && tab.Label.Text!=StartTitle(tab)) tab.Label.Text=StartTitle(tab);
                 continue;
@@ -2280,30 +2194,28 @@ internal sealed partial class Browser : Form, IMessageFilter
         if (_closing || IsDisposed || Disposing || Program.ShuttingDown || _active is not { } tab) return;
         var url = knownAddress ?? DisplayedAddress(tab);
         bool shareable = Uri.TryCreate(url, UriKind.Absolute, out var pageUrl) && pageUrl.Scheme is "https" or "http";
-        var video = ActiveVideo;
-        bool start = !_showOverview && video is null && (tab.ShowsSharedStart || (!shareable && tab.Label.Text == StartTitle(tab)));
+        bool start = !_showOverview && (tab.ShowsSharedStart || (!shareable && tab.Label.Text == StartTitle(tab)));
         RememberShortcutHistory(tab,url);
         // The overview is a layer over the current tab. Preserve the current
         // toolbar material until a destination is chosen, rather than showing
         // an unrelated default palette between light and dark pages.
         if(!_showOverview)UpdateChrome(start,shareable && !tab.RendererStopped,url);
-        UpdateNavigationIndicator(tab,video,shareable);
+        UpdateNavigationIndicator(tab,shareable);
         if (_smoke is null) {
             Control? host = _home.Visible ? _home : DisplayedTab?.Host;
             _toolbar.RefreshRefraction(DisplayedTab?.Window ?? IntPtr.Zero,host,
                 _showOverview || WindowState == FormWindowState.Minimized || Form.ActiveForm != this || host?.Visible != true,
                 isStartPage:start);
         }
-        _back.Enabled = video is not null || tab.CanGoBack;
-        _forward.Enabled = video?.CanGoForward ?? tab.CanGoForward;
+        _back.Enabled = tab.CanGoBack;
+        _forward.Enabled = tab.CanGoForward;
     }
 
-    private void UpdateNavigationIndicator(Tab tab,VideoSurface? video,bool shareable)
+    private void UpdateNavigationIndicator(Tab tab,bool shareable)
     {
         bool live=!tab.ShowsSharedStart && tab.Page!=IntPtr.Zero && !tab.RendererStopped;
-        _toolbar.SetPageState(video is not null ? (video.Loading ? .45 : 1) :
-            live ? Kit.WKPageGetEstimatedProgress(tab.Page) : 1,shareable,
-            waitingForPage:video is null && live && tab.InitialLoadPending);
+        _toolbar.SetPageState(live ? Kit.WKPageGetEstimatedProgress(tab.Page) : 1,shareable,
+            waitingForPage:live && tab.InitialLoadPending);
     }
 
     private void UpdateChrome(bool start,bool website,string url)
@@ -2336,15 +2248,11 @@ internal sealed partial class Browser : Form, IMessageFilter
             _chromePage=website ? page : IntPtr.Zero;
             _chromeAddress=website ? url : "";
         }
-        var edgeVideo = website ? ActiveVideo : null;
-        if (edgeVideo is not null && !SystemInformation.HighContrast &&
-            WindowState != FormWindowState.Minimized) edgeVideo.RefreshHeaderColor();
-        var videoTint=edgeVideo?.HeaderColor;
         // A settled viewport can show composited banners that CSS metadata misses.
         // Its actual top edge wins over the lower page, appearance theme and tint slider.
         var preview=website && DisplayedTab is {} topTab ? GetPreviewIdentity(topTab) : null;
         var renderedEdge=preview is {} current && HasCurrentPreview(current) ? _tabPreviews[current.Tab].TopEdge : null;
-        var edgeTint=renderedEdge ?? videoTint ?? _authoredSiteTopEdge ?? _siteTint;
+        var edgeTint=renderedEdge ?? _authoredSiteTopEdge ?? _siteTint;
         bool matchPageEdge=website && edgeTint.HasValue;
         bool safariGlass=wallpaper.HasValue && CurrentLook.StartChrome!="Tinted";
         bool solidStart=start && _homeAppearance==HomeAppearance.Dark;
@@ -2445,8 +2353,6 @@ internal sealed partial class Browser : Form, IMessageFilter
         _blankCheck?.Dispose();
         _videoCheck?.Dispose();
         _appearanceCheck?.Dispose();
-        foreach (var video in _videoViews.Values) video.Dispose();
-        _videoViews.Clear();
         _shortcutHistoryMenu?.Dispose();
         foreach (var tab in _items) { tab.Dispose();ReleasePrivateTabSession(tab); }
         _items.Clear();
@@ -2527,7 +2433,6 @@ internal sealed partial class Tab : IDisposable
     internal bool CanGoBack => !ShowsSharedStart && Page != IntPtr.Zero && (_hasStartHistory || Kit.WKPageCanGoBack(Page));
     internal bool CanGoForward => Page != IntPtr.Zero && (_showStartHistory || Kit.WKPageCanGoForward(Page));
     private bool _hasStartHistory, _showStartHistory;
-    private readonly Func<string,bool>? _routeVideo;
     private DateTime _hiddenAt;
     private bool _preferredDark;
     private bool _appearancePending = true;
@@ -2537,7 +2442,7 @@ internal sealed partial class Tab : IDisposable
     private bool? _presented;
     private readonly bool _nativeSearchAgent;
     internal string? NavigationFailure => _searchCompatibility?.LastFailure;
-    internal Tab(Panel host, IntPtr context, IntPtr store, Func<bool> deferResize, SearchCompatibilityCheck? searchCheck = null, bool freshStart = false, bool acceleratedForCheck = false, bool miniBrowserMediaForCheck = false, Func<string,bool>? routeVideo = null, bool nativeSearchAgent = false, bool preferredDark = false,nint popupConfiguration=0,bool youtubeAdFilter=false)
+    internal Tab(Panel host, IntPtr context, IntPtr store, Func<bool> deferResize, SearchCompatibilityCheck? searchCheck = null, bool freshStart = false, bool acceleratedForCheck = false, bool miniBrowserMediaForCheck = false, bool nativeSearchAgent = false, bool preferredDark = false,nint popupConfiguration=0,bool youtubeAdFilter=false)
     {
         Host = host;
         _deferResize = deferResize;
@@ -2547,7 +2452,6 @@ internal sealed partial class Tab : IDisposable
         _store = store;
         _searchCheck = searchCheck;
         IsFreshStart = freshStart;
-        _routeVideo = routeVideo;
         _nativeSearchAgent = nativeSearchAgent;
         _preferredDark = preferredDark;
         _youtubeAdFilter = youtubeAdFilter;
@@ -2578,7 +2482,7 @@ internal sealed partial class Tab : IDisposable
         Window = Kit.WKViewGetWindow(View);
         AttachWebsiteFullscreenReceiver();
         AttachWebContextMenu();
-        _searchCompatibility = new SearchCompatibility(Page, _searchCheck is null ? null : _searchCheck.Matches, _routeVideo, _nativeSearchAgent, RouteMiddleWebNavigation);
+        _searchCompatibility = new SearchCompatibility(Page, _searchCheck is null ? null : _searchCheck.Matches, _nativeSearchAgent, RouteMiddleWebNavigation);
         ConfigureSecurityNavigation();
         AttachLoginWindows();
     }

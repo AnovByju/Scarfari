@@ -214,30 +214,6 @@ internal sealed partial class Browser
         try{AddTab(true,privateTab:true);}
         catch(InvalidOperationException){ScarfariDialog.Notice(this,"Scarfari couldn't start a separate private browsing session.","Private tab");}
     }
-    private bool QueueVideoShortcut(Keys key)
-    {
-        if(!IsHandleCreated || IsDisposed || !IsActiveVideoShortcut(key))return false;
-        // WebView2 holds the renderer during KeyDown. Dispatch after it returns.
-        BeginInvoke(()=>{if(!IsDisposed && ActiveVideo is not null)HandleBrowserKey(key);});
-        return true;
-    }
-    private bool IsActiveVideoShortcut(Keys key)
-    {
-        int code=(int)(key&Keys.KeyCode),first=(int)Keys.D1;
-        if(_preferences.NumberShortcuts && (key&Keys.Modifiers)==Keys.Control &&
-            code>=first && code<first+9 && code-first<_items.Count)return true;
-        return key is (Keys.Control|Keys.N) or (Keys.Control|Keys.Shift|Keys.N) or
-            (Keys.Control|Keys.Shift|Keys.Q) or (Keys.Control|Keys.Shift|Keys.T) or
-            (Keys.Control|Keys.Tab) or (Keys.Control|Keys.Shift|Keys.Tab) or
-            (Keys.Control|Keys.Shift|Keys.OemPipe) or (Keys.Control|Keys.Shift|Keys.O) or
-            (Keys.Control|Keys.Shift|Keys.B) or (Keys.Control|Keys.H) or (Keys.Control|Keys.D) or
-            (Keys.Control|Keys.F) or (Keys.Alt|Keys.R) or (Keys.Alt|Keys.Shift|Keys.T) or
-            (Keys.Control|Keys.T) or (Keys.Control|Keys.W) or (Keys.Control|Keys.L) or (Keys.Control|Keys.R) or
-            (Keys.Alt|Keys.Left) or (Keys.Alt|Keys.Right) or (Keys.Control|Keys.Oemcomma) or
-            (Keys.Control|Keys.Shift|Keys.Oemcomma) or Keys.F11 ||
-            (key==Keys.Escape && (_fullscreen || _showOverview || PageFindOpen));
-    }
-
     private bool CheckShortcutRouting()
     {
         if(!RestorableWebAddress.Check() || _items.Count!=1 || _active is not {} first)return false;

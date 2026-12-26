@@ -49,7 +49,7 @@ internal sealed partial class Browser
     private bool CanUsePopupViewport(PreviewIdentity identity) =>
         !_closing && !Disposing && !IsDisposed && !HasPrivateTab(identity.Tab) &&
         !_home.Visible && !_showOverview && !_overviewClosing && !_inNativeSizeMove && !_sidebarMotion.Enabled &&
-        WindowState!=FormWindowState.Minimized && !ReaderViewIsOpen && ActiveVideo is null &&
+        WindowState!=FormWindowState.Minimized && !ReaderViewIsOpen &&
         ReferenceEquals(DisplayedTab,identity.Tab) && identity.Tab.Host.IsHandleCreated &&
         identity.Tab.Host.Visible && !identity.Tab.InitialLoadPending && !identity.Tab.RendererStopped &&
         identity.Tab.NavigationFailure is null && identity.Page==identity.Tab.Page &&
@@ -95,7 +95,7 @@ internal sealed partial class Browser
     {
         // A single request qualifies the ordinary idle path; never capture
         // from the click handler, native popup callback, or a renderer callback.
-        if(DisplayedTab is {} tab && !HasPrivateTab(tab) && !_toolbar.Palette.Light && ActiveVideo is null)
+        if(DisplayedTab is {} tab && !HasPrivateTab(tab) && !_toolbar.Palette.Light)
             _popupDemand=(tab,Environment.TickCount64,accept,downloadsMotion);
     }
 

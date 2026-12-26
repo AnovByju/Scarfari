@@ -5,7 +5,7 @@ internal sealed partial class Browser
     [DllImport("WebKit2.dll")] private static extern double WKPageGetPageZoomFactor(nint page);
     [DllImport("WebKit2.dll")] private static extern void WKPageSetPageZoomFactor(nint page,double factor);
     private static readonly int[] ZoomLevels=[50,67,75,80,90,100,110,125,150,175,200,250,300];
-    private bool CanZoom(Tab tab)=>_active==tab && !tab.ShowsSharedStart && tab.Page!=0 && !tab.RendererStopped && ActiveVideo is null;
+    private bool CanZoom(Tab tab)=>_active==tab && !tab.ShowsSharedStart && tab.Page!=0 && !tab.RendererStopped;
     private static int PagePercent(Tab tab)=>(int)Math.Round(WKPageGetPageZoomFactor(tab.Page)*100);
     private void SaveReadingTab(Tab tab)
     {

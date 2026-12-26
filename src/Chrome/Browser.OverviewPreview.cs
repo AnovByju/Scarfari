@@ -46,7 +46,7 @@ internal sealed partial class Browser
     private PreviewIdentity? GetPreviewIdentity(Tab tab)
     {
         if (tab.ShowsSharedStart || tab.InitialLoadPending || tab.RendererStopped || tab.NavigationFailure is not null ||
-            tab.Page==0 || tab.Window==0 || HasPrivateTab(tab) || _videoViews.ContainsKey(tab)) return null;
+            tab.Page==0 || tab.Window==0 || HasPrivateTab(tab)) return null;
         string url=DisplayedAddress(tab);
         return Uri.TryCreate(url,UriKind.Absolute,out var final) && final.Scheme is "http" or "https"
             ? new PreviewIdentity(tab,tab.Page,tab.Window,tab.ViewGeneration,url) : null;
@@ -58,7 +58,7 @@ internal sealed partial class Browser
         !_closing && !Disposing && !IsDisposed && !_fullscreen &&
         !_home.Visible && !_showOverview && !_overviewClosing &&
         !_inNativeSizeMove && !_sidebarMotion.Enabled &&
-        WindowState!=FormWindowState.Minimized && !ReaderViewIsOpen && ActiveVideo is null &&
+        WindowState!=FormWindowState.Minimized && !ReaderViewIsOpen &&
         ReferenceEquals(DisplayedTab,identity.Tab) && identity.Tab.Host.IsHandleCreated &&
         identity.Tab.Host.Visible && GetPreviewIdentity(identity.Tab)==identity &&
         IsWindowVisible(identity.Window) && IsChild(identity.Tab.Host.Handle,identity.Window) &&
@@ -113,7 +113,7 @@ internal sealed partial class Browser
         bool popupIdle=!fixture && DisplayedTab is {} target && PopupDemandFor(target,now);
         if ((!fixture && Form.ActiveForm!=this && !(popupIdle && Form.ActiveForm?.Owner==this)) || _fullscreen || _showOverview || _overviewClosing ||
             _inNativeSizeMove || _sidebarMotion.Enabled || (_suggestions.Visible && !popupIdle) || _closing ||
-            WindowState==FormWindowState.Minimized || ReaderViewIsOpen || ActiveVideo is not null ||
+            WindowState==FormWindowState.Minimized || ReaderViewIsOpen ||
             DisplayedTab is not { } tab || GetPreviewIdentity(tab) is not { } identity) {
             _previewCandidate=null; return;
         }

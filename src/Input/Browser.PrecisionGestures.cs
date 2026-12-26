@@ -51,8 +51,6 @@ internal sealed partial class Browser
         if (!_preferences.PrecisionPinchOverview || _gestureClosing || IsDisposed || !IsHandleCreated || _items.Count==0 ||
             ReaderViewIsOpen || PageFindOpen || _suggestions.Visible || !RectangleToScreen(ClientRectangle).Contains(x,y))
             return TouchpadOverviewMode.None;
-        // A separate WebView2 video fallback retains its native input behavior.
-        if (!_showOverview && ActiveVideo is not null) return TouchpadOverviewMode.None;
         return _showOverview ? TouchpadOverviewMode.Close : TouchpadOverviewMode.Open;
     }
 
@@ -102,7 +100,7 @@ internal sealed partial class Browser
         {
             if (frame.Finished || !_preferences.PrecisionPinchOverview ||
                 _suggestions.Visible || _items.Count==0 ||
-                ReaderViewIsOpen || PageFindOpen || (!_showOverview && ActiveVideo is not null) ||
+                ReaderViewIsOpen || PageFindOpen ||
                 frame.Mode != (_showOverview ? TouchpadOverviewMode.Close : TouchpadOverviewMode.Open) ||
                 (_lastPinchRoute is bool prior && prior!=raw && Environment.TickCount64-_gesturePinchAt<100)) {
                 RetirePinch(raw,frame.Sequence);return;
@@ -155,7 +153,7 @@ internal sealed partial class Browser
     private Action<HistorySwipeFrame>? PreparePrecisionHistory(int x, int y)
     {
         if (!_preferences.PrecisionHistorySwipe || _gestureClosing || _showOverview || _overviewClosing || _suggestions.Visible || _toolbar.IsLoading ||
-            ReaderViewIsOpen || PageFindOpen || ActiveVideo is not null || _active is not { } tab || !(tab.CanGoBack || tab.CanGoForward))
+            ReaderViewIsOpen || PageFindOpen || _active is not { } tab || !(tab.CanGoBack || tab.CanGoForward))
             return null;
 
         var point=new Point(x,y);
@@ -184,7 +182,7 @@ internal sealed partial class Browser
         bool Current() => _preferences.PrecisionHistorySwipe && !_gestureClosing &&
             _precisionGestures?.CanUseHistorySwipeNow==true && revision==_gestureHistoryRevision &&
             !_showOverview && !_overviewClosing && !_sidebarMotion.Enabled && !_inNativeSizeMove &&
-            ActiveVideo is null && !_suggestions.Visible && !_toolbar.IsLoading &&
+            !_suggestions.Visible && !_toolbar.IsLoading &&
             _active==tab && tab.Page==page && tab.ShowsSharedStart==start &&
             (start || PrecisionHistoryPageCheck.CommittedUrl(page)==url);
         bool CanMove(HistorySwipeDirection direction)=>direction==HistorySwipeDirection.Back?tab.CanGoBack:

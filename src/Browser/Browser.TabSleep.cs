@@ -4,7 +4,7 @@ internal sealed partial class Browser
     {
         if(_closing || _showOverview || _overviewClosing || tab==_active || !_items.Contains(tab) ||
            MediaOpen(tab) || tab.Page==0 || tab.RendererStopped || tab.ShowsSharedStart || tab.Host.Visible ||
-           HasPrivateTab(tab) || _videoViews.ContainsKey(tab) || tab==_websiteFullscreen ||
+           HasPrivateTab(tab) || tab==_websiteFullscreen ||
            tab.LoginOpener!=null || _items.Any(other=>other.LoginOpener==tab) ||
            _downloads?.BusyForTabSleep==true || tab.InitialLoadPending ||
            Kit.WKPageGetEstimatedProgress(tab.Page)<.999) return null;
