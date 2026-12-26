@@ -49,3 +49,13 @@ jobs:
       - name: Offline filter behavioral smoke
         shell: pwsh
         run: node Tests/YouTubeAdFilter.test.cjs
+      - name: Compile experimental Windows sandbox probe helper
+        shell: pwsh
+        run: |
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'Tests/Test-WebContentSandbox.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count -ne 0){throw ($errors | Out-String)}
+          $blocks=@($ast.FindAll({param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value.Contains('public static class ScarfariSandboxProbe')},$true))
+          if($blocks.Count -ne 1){throw 'Expected one sandbox probe helper source block'}
+          Add-Type -TypeDefinition $blocks[0].Value
+          Write-Output 'PASS: PowerShell parse and token-helper compile only; native WebKit runtime qualification remains separate.'

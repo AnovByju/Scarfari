@@ -1,0 +1,148 @@
+--- a/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
++++ b/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
+@@ -30,6 +30,7 @@
+ #include "Connection.h"
+ #include "IPCUtilities.h"
+ #include <shlwapi.h>
++#include <cwchar>
+ #include <wtf/RunLoop.h>
+ #include <wtf/Vector.h>
+ #include <wtf/text/StringBuilder.h>
+@@ -49,6 +50,39 @@
+ #endif
+     }
+     return L"WebKitWebProcess.exe";
++}
++
++// Verify the primary process token while the experimental renderer is still
++// suspended. Creation success alone does not establish the intended policy.
++static bool hasExpectedWebContentToken(HANDLE process, PSID expectedSid)
++{
++    HANDLE rawToken = nullptr;
++    if (!::OpenProcessToken(process, TOKEN_QUERY, &rawToken))
++        return false;
++    auto token = Win32Handle::adopt(rawToken);
++    DWORD isAppContainer = 0;
++    DWORD bytes = 0;
++    if (!::GetTokenInformation(token.get(), TokenIsAppContainer, &isAppContainer, sizeof(isAppContainer), &bytes) || !isAppContainer)
++        return false;
++    bytes = 0;
++    ::GetTokenInformation(token.get(), TokenAppContainerSid, nullptr, 0, &bytes);
++    if (!bytes || ::GetLastError() != ERROR_INSUFFICIENT_BUFFER)
++        return false;
++    Vector<uint8_t> sidStorage(bytes);
++    if (!::GetTokenInformation(token.get(), TokenAppContainerSid, sidStorage.mutableSpan().data(), bytes, &bytes))
++        return false;
++    auto info = reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(sidStorage.span().data());
++    if (!info->TokenAppContainer || !::IsValidSid(info->TokenAppContainer) || !::EqualSid(info->TokenAppContainer, expectedSid))
++        return false;
++    bytes = 0;
++    ::GetTokenInformation(token.get(), TokenCapabilities, nullptr, 0, &bytes);
++    if (!bytes || ::GetLastError() != ERROR_INSUFFICIENT_BUFFER)
++        return false;
++    Vector<uint8_t> capabilityStorage(bytes);
++    if (!::GetTokenInformation(token.get(), TokenCapabilities, capabilityStorage.mutableSpan().data(), bytes, &bytes))
++        return false;
++    auto groups = reinterpret_cast<const TOKEN_GROUPS*>(capabilityStorage.span().data());
++    return !groups->GroupCount;
+ }
+ 
+ void ProcessLauncher::launchProcess()
+@@ -102,17 +136,57 @@
+ 
+     auto commandLine = commandLineBuilder.toString().wideCharacters();
+ 
++    // Experimental Web-content-only containment. The staging harness must
++    // provision a dedicated AppContainer with read/execute access to this
++    // candidate's app files. No network or broad filesystem capability.
++    const bool isolateWebContent = m_launchOptions.processType == ProcessType::Web;
++    PSID sandboxSid = nullptr;
++    if (isolateWebContent) {
++        WCHAR profile[96] { };
++        DWORD length = ::GetEnvironmentVariableW(L"SCARFARI_WEB_SANDBOX_PROFILE", profile, std::size(profile));
++        if (length != 53 || std::wcsncmp(profile, L"Scarfari.SandboxTest.", 21)) {
++            launchFailed();
++            return;
++        }
++        for (unsigned i = 21; i < length; ++i) {
++            if (!(profile[i] >= L'0' && profile[i] <= L'9') && !(profile[i] >= L'a' && profile[i] <= L'f')) {
++                launchFailed();
++                return;
++            }
++        }
++        HMODULE userenv = ::LoadLibraryExW(L"userenv.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++        if (!userenv) {
++            launchFailed();
++            return;
++        }
++        using DeriveSid = HRESULT (WINAPI*)(PCWSTR, PSID*);
++        auto deriveSid = reinterpret_cast<DeriveSid>(::GetProcAddress(userenv, "DeriveAppContainerSidFromAppContainerName"));
++        HRESULT status = deriveSid ? deriveSid(profile, &sandboxSid) : E_FAIL;
++        ::FreeLibrary(userenv);
++        if (FAILED(status) || !sandboxSid || !::IsValidSid(sandboxSid)) {
++            if (sandboxSid)
++                ::FreeSid(sandboxSid);
++            launchFailed();
++            return;
++        }
++    }
++    struct ScopedSid {
++        PSID value;
++        ~ScopedSid() { if (value) ::FreeSid(value); }
++    } scopedSid { sandboxSid };
++
++    DWORD attributeCount = isolateWebContent ? 2 : 1;
+     // The IPC endpoint is the only intended inherited handle. Windows still
+     // requires bInheritHandles=TRUE when using HANDLE_LIST.
+     SIZE_T attributeBytes = 0;
+-    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeBytes);
++    ::InitializeProcThreadAttributeList(nullptr, attributeCount, 0, &attributeBytes);
+     if (!attributeBytes || ::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+         launchFailed();
+         return;
+     }
+     Vector<uint8_t> attributeStorage(attributeBytes);
+     auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeStorage.mutableSpan().data());
+-    if (!::InitializeProcThreadAttributeList(attributes, 1, 0, &attributeBytes)) {
++    if (!::InitializeProcThreadAttributeList(attributes, attributeCount, 0, &attributeBytes)) {
+         launchFailed();
+         return;
+     }
+@@ -121,6 +195,17 @@
+         ::DeleteProcThreadAttributeList(attributes);
+         launchFailed();
+         return;
++    }
++
++    SECURITY_CAPABILITIES capabilities { };
++    if (isolateWebContent) {
++        capabilities.AppContainerSid = sandboxSid;
++        // CapabilityCount stays zero. Network access should be brokered by WebKit.
++        if (!::UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities), nullptr, nullptr)) {
++            ::DeleteProcThreadAttributeList(attributes);
++            launchFailed();
++            return;
++        }
+     }
+ 
+     STARTUPINFOEXW startupInfo { };
+@@ -129,9 +214,18 @@
+     startupInfo.StartupInfo.wShowWindow = SW_HIDE;
+     startupInfo.lpAttributeList = attributes;
+     PROCESS_INFORMATION processInformation { };
+-    BOOL result = ::CreateProcessW(pathStr, commandLine.mutableSpan().data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startupInfo.StartupInfo, &processInformation);
++    BOOL result = ::CreateProcessW(pathStr, commandLine.mutableSpan().data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | (isolateWebContent ? CREATE_SUSPENDED : 0), nullptr, nullptr, &startupInfo.StartupInfo, &processInformation);
+     ::DeleteProcThreadAttributeList(attributes);
+     if (!result) {
++        launchFailed();
++        return;
++    }
++
++    if (isolateWebContent && (!hasExpectedWebContentToken(processInformation.hProcess, sandboxSid) || ::ResumeThread(processInformation.hThread) == static_cast<DWORD>(-1))) {
++        // No normal-token retry, even when an experimental dependency cannot load.
++        ::TerminateProcess(processInformation.hProcess, ERROR_ACCESS_DENIED);
++        ::CloseHandle(processInformation.hThread);
++        ::CloseHandle(processInformation.hProcess);
+         launchFailed();
+         return;
+     }
