@@ -2,6 +2,10 @@
 
 An experimental WebKit Windows browser created by Anov Byju, with the help of Robot. This source snapshot accompanies the local v1.0.0 RC1 installer. It is not a security-cleared stable release.
 
+## Rendering engine
+
+Normal browsing, YouTube, and the custom media player use the Windows WebKit port and JavaScriptCore. The old WebView2 comparison fixture has been removed from the application and NuGet dependency graph. The PR pipeline compiles the C# shell and runs source checks; the native WebKit build is staged separately and must pass its own release checks. See [ENGINE.md](ENGINE.md).
+
 ## Screenshot
 
 ![Scarfari start page on Windows](docs/screenshots/scarfari-start-page.png)

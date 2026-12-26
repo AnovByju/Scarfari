@@ -110,7 +110,7 @@ internal sealed partial class Browser
     }
 
     // A faintly composited child receives mouse input only in the resize band.
-    // Unlike the parent's hit test, it remains above WebKit and WebView2 HWNDs.
+    // Unlike the parent's hit test, it remains above WebKit HWNDs.
     private sealed class ResizeInputFrame : NativeWindow,IDisposable
     {
         private readonly Browser _owner;

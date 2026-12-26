@@ -1,13 +1,6 @@
 {
   "version": 1,
   "dependencies": {
-    "net8.0-windows7.0": {
-      "Microsoft.Web.WebView2": {
-        "type": "Direct",
-        "requested": "[1.0.2651.64, )",
-        "resolved": "1.0.2651.64",
-        "contentHash": "f5sc/vcAoTCTEW7Nqzp4galAuTRguZViw8ksn+Nx2uskEBPm0/ubzy6gVjvXS/P96jLS89C8T9I0hPc417xpNg=="
-      }
-    }
+    "net8.0-windows7.0": {}
   }
 }

@@ -15,15 +15,13 @@ internal sealed partial class SearchCompatibility : IDisposable
     internal void BeginPageLoad() => _loadingSince=Environment.TickCount64;
     internal void EndPageLoad() => _loadingSince=0;
     internal void ResetFailure() { LastFailure = null; TerminationReason = null; }
-    private readonly Func<string,bool>? _routeVideo;
     private readonly Func<string,bool>? _routeMiddle;
 
-    internal SearchCompatibility(IntPtr page, Func<Uri, bool>? testOrigin = null, Func<string,bool>? routeVideo = null, bool nativeUserAgent = false, Func<string,bool>? routeMiddle = null)
+    internal SearchCompatibility(IntPtr page, Func<Uri, bool>? testOrigin = null, bool nativeUserAgent = false, Func<string,bool>? routeMiddle = null)
     {
         _page = page;
         _testOrigin = testOrigin;
         _nativeUserAgent = nativeUserAgent;
-        _routeVideo = routeVideo;
         _routeMiddle = routeMiddle;
         _searchAgent = Kit.ConsumeString(Kit.WKPageCopyUserAgent(page)) + " Safari/605.1.15 Scarfari/0.1";
         // WKPageNavigationClientV1 adds the reason-bearing web process callback.
@@ -69,10 +67,6 @@ internal sealed partial class SearchCompatibility : IDisposable
                 bool webUrl = url != IntPtr.Zero &&
                     Uri.TryCreate(Kit.ConsumeString(Kit.WKURLCopyString(url)), UriKind.Absolute, out var parsed) &&
                     parsed.Scheme is "https" or "http";
-                if (webUrl && _routeVideo is not null &&
-                    Kit.ConsumeString(WKURLRequestCopyHTTPMethod(request)) == "GET" &&
-                    !WKNavigationActionShouldPerformDownload(action) &&
-                    _routeVideo(Kit.ConsumeString(Kit.WKURLCopyString(url)))) return true;
                 Apply(!_nativeUserAgent && webUrl &&
                     Kit.ConsumeString(WKURLRequestCopyHTTPMethod(request)) == "GET" &&
                     !WKNavigationActionShouldPerformDownload(action) &&

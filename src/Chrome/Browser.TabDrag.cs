@@ -8,7 +8,7 @@ internal sealed partial class Browser
         !_closing && !IsDisposed && _smoke is null && !_fullscreen && !_showOverview && !_overviewClosing &&
         !_inNativeSizeMove && !_sidebarMotion.Enabled && ScarfariWindows.Active is not null &&
         FindStripTab(strip) is {} tab && !HasPrivateTab(tab) && tab.LoginOpener is null &&
-        !_items.Any(t=>t.LoginOpener==tab) && !_videoViews.ContainsKey(tab);
+        !_items.Any(t=>t.LoginOpener==tab);
 
     private Bitmap? TabDragPreview(SafariTabStrip.TabItem strip)
     {

@@ -94,7 +94,7 @@ internal sealed partial class Browser
         async Task Warm(){
             try{
                 await Task.Delay(650,token);
-                if(!StillCurrent() || !_preferences.PreloadSearchTopHit || ActiveVideo is not null || _toolbar.IsLoading)return;
+                if(!StillCurrent() || !_preferences.PreloadSearchTopHit || _toolbar.IsLoading)return;
                 _warmedTopHit=preload;
                 _lastTopHitWarm=Environment.TickCount64;
                 StartTopHitView(preload!);

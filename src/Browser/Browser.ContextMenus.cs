@@ -116,7 +116,6 @@ internal sealed partial class Browser
         menu.Items.Add(new ToolStripSeparator());
         var reload=menu.Items.Add("Reload Tab",null,(_,_)=>{
             if(!_items.Contains(tab))return;
-            if(_videoViews.TryGetValue(tab,out var video)){video.Navigate(video.Address);return;}
             if(!tab.ShowsSharedStart && tab.Page!=IntPtr.Zero && !TryRecoverTabNavigation(tab))Kit.WKPageReload(tab.Page);
         });
         var copy=menu.Items.Add("Copy Link",null,(_,_)=>{
@@ -128,7 +127,7 @@ internal sealed partial class Browser
         menu.Items.Add("Close Tab",null,(_,_)=>CloseTab(tab));
         menu.Opening+=(_,e)=>{
             e.Cancel=!_items.Contains(tab);
-            reload.Enabled=!e.Cancel && (_videoViews.ContainsKey(tab) || !tab.ShowsSharedStart && tab.Page!=IntPtr.Zero);
+            reload.Enabled=!e.Cancel && (!tab.ShowsSharedStart && tab.Page!=IntPtr.Zero);
             duplicate.Enabled=copy.Enabled=!e.Cancel && SessionAddress(DisplayedAddress(tab)) is not null;
             if(reclaim is not null)reclaim.Enabled=!e.Cancel && CanReclaimPageNow(tab);
             sleep.Text=tab==_active ? "Sleep Background Tabs..." : "Sleep This Tab...";

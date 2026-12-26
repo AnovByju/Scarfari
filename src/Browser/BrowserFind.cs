@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 internal sealed partial class Browser
 {
     private Panel? _findBar;
@@ -7,24 +5,21 @@ internal sealed partial class Browser
     private Label? _findResult;
     private System.Windows.Forms.Timer? _findDebounce;
     private BrowserFindEngine? _findEngine;
-    private VideoSurface? _findVideo;
     private Tab? _findTab;
     private string _findLastQuery = "";
     private string _findAddress = "";
-    private long _findRequest;
 
     private bool PageFindOpen => _findBar is { Visible: true };
 
     private void OpenPageFind()
     {
-        if (_showOverview || _active is not { } tab || (ActiveVideo is null && tab.ShowsSharedStart)) return;
+        if (_showOverview || _active is not { } tab || tab.ShowsSharedStart) return;
         if (!PageFindOpen || _findTab != tab) {
             ClosePageFind();
             EnsurePageFindBar();
             _findTab = tab;
-            _findVideo = ActiveVideo;
             _findAddress = DisplayedAddress(tab);
-            if (_findVideo is null && tab.Page != IntPtr.Zero)
+            if (tab.Page != IntPtr.Zero)
                 _findEngine = new BrowserFindEngine(tab.Page, FindResultReceived);
             _findBar!.Visible = true;
             PositionPageFind();
@@ -68,7 +63,6 @@ internal sealed partial class Browser
         _findInput.TextChanged += (_, _) => {
             if (!PageFindOpen) return;
             _findLastQuery = "";
-            _findRequest++;
             _findResult.Text = "";
             _findDebounce.Stop();
             if (_findInput.Text.Length != 0) _findDebounce.Start();
@@ -102,7 +96,7 @@ internal sealed partial class Browser
         bar.Bounds = new Rectangle(Math.Max(_area.Left, _area.Right - width - Px(11)), _area.Top + Px(8), width, Px(43));
     }
 
-    private async void StepPageFind(bool backward)
+    private void StepPageFind(bool backward)
     {
         _findDebounce?.Stop();
         if (!PageFindOpen || _findTab != _active || _findInput is null || _findResult is null) return;
@@ -112,25 +106,11 @@ internal sealed partial class Browser
             ClosePageFind(); OpenPageFind(); return;
         }
         _findLastQuery = query;
-        var generation = ++_findRequest;
         if (_findEngine is { } engine) {
             if (!engine.Find(query, backward)) _findResult.Text = "Unavailable";
             return;
         }
-        if (_findVideo is not { } video) { _findResult.Text = "Unavailable"; return; }
-        try {
-            var text = JsonSerializer.Serialize(query);
-            var reverse = backward ? "true" : "false";
-            // WebView2's pinned SDK lacks the native Find interface. Use the engine's
-            // existing text search without collecting or rewriting document contents.
-            var task = video.EvaluateForCheck($"typeof window.find === 'function' ? window.find({text}, false, {reverse}, true, false, false, false) : null");
-            var result = task is null ? null : await task;
-            if (generation != _findRequest || !PageFindOpen || _findVideo != video ||
-                !string.Equals(_findAddress, video.Address, StringComparison.Ordinal)) return;
-            _findResult.Text = result switch { "true" => "Found", "false" => "No matches", _ => "Unavailable" };
-        } catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException) {
-            if (generation == _findRequest && PageFindOpen) _findResult.Text = "Unavailable";
-        }
+        _findResult.Text = "Unavailable";
     }
 
     private void FindResultReceived(string query, uint count)
@@ -142,11 +122,9 @@ internal sealed partial class Browser
 
     private void ClosePageFind(bool focusPage = false)
     {
-        _findRequest++;
         _findDebounce?.Stop();
         _findEngine?.Dispose();
         _findEngine = null;
-        _findVideo = null;
         _findTab = null;
         _findAddress = "";
         _findLastQuery = "";

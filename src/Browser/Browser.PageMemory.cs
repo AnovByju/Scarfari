@@ -80,7 +80,7 @@ internal sealed partial class Browser
             var entry=group.First();
             var sample=entry.Sample!.Value;
             if(sample.PrivateMiB<=100 || _pageMemoryLast.TryGetValue(sample.Pid,out long prior)&&now-prior<60000)continue;
-            if(group.Any(x=>HasPrivateTab(x.Tab)||x.Tab.LoginOpener!=null||_items.Any(other=>other.LoginOpener==x.Tab)||x.Tab.InitialLoadPending||_videoViews.ContainsKey(x.Tab)||
+            if(group.Any(x=>HasPrivateTab(x.Tab)||x.Tab.LoginOpener!=null||_items.Any(other=>other.LoginOpener==x.Tab)||x.Tab.InitialLoadPending||
                 x.Tab==_websiteFullscreen||PageMemory.Media(x.Tab.Page)!=0||Kit.WKPageGetEstimatedProgress(x.Tab.Page)<.999))continue;
             bool foreground=group.Any(x=>x.Tab==_active);
             if(foreground&&PageMemory.GetForegroundWindow()==Handle&&!PageMemory.IsIdle(20000))continue;
@@ -93,11 +93,11 @@ internal sealed partial class Browser
     private bool CanReclaimPageNow(Tab tab)
     {
         if(!PageMemory.Enabled || Program.IsAutomatedFixture || Application.OpenForms.OfType<Browser>().Count()!=1 || _smoke is not null || _closing || _showOverview || _overviewClosing || _sidebarMotion.Enabled || _inNativeSizeMove || !_items.Contains(tab) || tab.Page==0 || tab.RendererStopped || tab.ShowsSharedStart ||
-            HasPrivateTab(tab)||tab.LoginOpener!=null||_items.Any(other=>other.LoginOpener==tab)||tab.InitialLoadPending||Kit.WKPageGetEstimatedProgress(tab.Page)<.999||_videoViews.ContainsKey(tab)||tab==_websiteFullscreen||
+            HasPrivateTab(tab)||tab.LoginOpener!=null||_items.Any(other=>other.LoginOpener==tab)||tab.InitialLoadPending||Kit.WKPageGetEstimatedProgress(tab.Page)<.999||tab==_websiteFullscreen||
             _downloads?.BusyForTabSleep==true || PageMemory.Media(tab.Page)!=0)return false;
         if(PageMemory.Read(tab.Page) is not {} sample)return false;
         return !_items.Any(t=>t!=tab && t.Page!=0 && PageMemory.Read(t.Page)?.Pid==sample.Pid &&
-            (HasPrivateTab(t)||t.LoginOpener!=null||_items.Any(other=>other.LoginOpener==t)||t.InitialLoadPending||Kit.WKPageGetEstimatedProgress(t.Page)<.999||_videoViews.ContainsKey(t)||t==_websiteFullscreen||PageMemory.Media(t.Page)!=0));
+            (HasPrivateTab(t)||t.LoginOpener!=null||_items.Any(other=>other.LoginOpener==t)||t.InitialLoadPending||Kit.WKPageGetEstimatedProgress(t.Page)<.999||t==_websiteFullscreen||PageMemory.Media(t.Page)!=0));
     }
     private void ReclaimPageNow(Tab tab)
     {

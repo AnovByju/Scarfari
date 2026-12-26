@@ -5,7 +5,7 @@ Release goal: one signed x64 Windows installer, with an Install button and no se
 ## What ships
 
 - Scarfari and its self-contained .NET Desktop Runtime, plus the approved Windows WebKit build and matching helper processes.
-- The temporary YouTube renderer uses the Windows Evergreen WebView2 Runtime. Detect it during setup and include the Microsoft offline installer as a fallback so users do not have to install it themselves. Keep it separate from the user's Edge profile.
+- All webpages and website video use native WebKit. The old WebView2 comparison adapter is retired; do not package its SDK, loader, or Evergreen runtime.
 - If a future native WebKit build ships GStreamer, include only the runtime, scanner and plugins needed by its validated playback paths. Use the app's private plugin directory, not a machine-wide PATH or GStreamer installation. Keep the developer SDK and build tools out of the installer.
 - Any required redistributable dependencies through Microsoft's supported deployment method. Include version and license notices and fulfill applicable corresponding-source and redistribution obligations before publication.
 

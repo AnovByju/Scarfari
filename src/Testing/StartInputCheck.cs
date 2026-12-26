@@ -40,12 +40,12 @@ internal sealed partial class Browser
         switch (_stage) {
             case 0:
                 NavigateTab(tab,"https://www.youtube.com/");
-                if(ActiveVideo is not null || tab.Page==0){End("FAIL native WebKit route");return;}
+                if(tab.Page==0){End("FAIL native WebKit route");return;}
                 Log("Opening YouTube in WebKit");
                 _stage++;
                 break;
             case 1:
-                if(ActiveVideo is not null || tab.Page==0 || tab.RendererStopped){End("FAIL native video view");return;}
+                if(tab.Page==0 || tab.RendererStopped){End("FAIL native video view");return;}
                 if(!_videoVisible && tab.Host.Visible && !_home.Visible) {
                     _videoVisible=true;
                     Log("YouTube WebKit view revealed");
@@ -74,9 +74,9 @@ internal sealed partial class Browser
                 _stage++;
                 break;
             case 4:
-                if (ActiveVideo is not null || _home.Visible || !tab.Host.Visible || tab.Page==0) { End("FAIL switching to video"); return; }
+                if (_home.Visible || !tab.Host.Visible || tab.Page==0) { End("FAIL switching to video"); return; }
                 SelectTab(_items[1]);
-                if (!_home.Visible || _items[0].Host.Visible || _videoViews.Count!=0) { End("FAIL returning to Start Page"); return; }
+                if (!_home.Visible || _items[0].Host.Visible) { End("FAIL returning to Start Page"); return; }
                 Log("Start Page visible on return from video");
                 _stage++;
                 break;

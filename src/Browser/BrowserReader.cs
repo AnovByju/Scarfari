@@ -16,7 +16,7 @@ internal sealed partial class Browser
     {
         if (CloseReaderView()) return;
         if (_active is not { } tab || tab.Page == IntPtr.Zero || tab.ShowsSharedStart ||
-            ActiveVideo is not null || _showOverview || !TryReaderAddress(DisplayedAddress(tab), out var address))
+            _showOverview || !TryReaderAddress(DisplayedAddress(tab), out var address))
         {
             ShowReaderNotice();
             return;

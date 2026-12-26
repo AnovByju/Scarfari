@@ -189,7 +189,7 @@ internal sealed partial class Browser
     private bool _mediaPlaying;
 
     private bool MediaCurrent(MediaSession s)=>!_closing&&!IsDisposed&&_items.Contains(s.Tab)&&s.Tab.Page==s.Page&&s.Tab.ViewGeneration==s.Generation&&s.Tab.MediaDocumentEpoch==s.DocumentEpoch&&!s.Tab.RendererStopped;
-    private bool EligiblePageMedia(Tab? tab)=>tab!=null&&!tab.ShowsSharedStart&&tab.Page!=0&&!tab.RendererStopped&&ActiveVideo is null&&!ReaderViewIsOpen&&!_showOverview&&_websiteFullscreen is null;
+    private bool EligiblePageMedia(Tab? tab)=>tab!=null&&!tab.ShowsSharedStart&&tab.Page!=0&&!tab.RendererStopped&&!ReaderViewIsOpen&&!_showOverview&&_websiteFullscreen is null;
     private bool MediaAvailable(Tab tab)=>_mediaProbeTab==tab&&_mediaPlaying&&EligiblePageMedia(tab);
     private bool MediaOpen(Tab tab)=>_mediaSession?.Tab==tab;
     private void UpdateMediaPresentation(){
