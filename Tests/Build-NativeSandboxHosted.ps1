@@ -68,13 +68,17 @@ $cmd='call "'+$vcvars+'" >nul && set'
 $developerVariables=& cmd.exe /d /s /c $cmd
 CheckExit 'vcvars64'
 foreach($line in $developerVariables){
-    if($line -match '^([^=]+)=(.*)$' -and $Matches[1] -match '^[A-Za-z_][A-Za-z0-9_()]*$'){
-        [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process')
+    if($line -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$'){
+        # Preserve captures before any other PowerShell -match overwrites $Matches.
+        $key=$Matches[1];$value=$Matches[2]
+        if($key -match '^(PATH|INCLUDE|LIB|LIBPATH|VS.*|VC.*|VSCMD.*|WindowsSDK.*|WindowsSdk.*|UniversalCRT.*|UCRT.*|VCTools.*|ExtensionSdkDir|Framework.*|NETFXSDKDir|__VSCMD.*)$'){
+            [Environment]::SetEnvironmentVariable($key,$value,'Process')
+        }
     }
 }
 # WebKit's pinned build uses clang-cl and vcpkg. Do not alter user/system paths.
 $llvm=Join-Path ($vs | Select-Object -First 1) 'VC/Tools/Llvm/x64/bin'
-if(Test-Path (Join-Path $llvm 'clang-cl.exe')){$env:PATH="$llvm;$env:PATH"}
+if(!(Get-Command clang-cl.exe -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $llvm 'clang-cl.exe'))){$env:PATH="$llvm;$env:PATH"}
 $gitBin=(Get-Command git.exe).Source
 $gitUsr=Join-Path (Split-Path (Split-Path $gitBin -Parent) -Parent) 'usr/bin'
 if(Test-Path $gitUsr){$env:PATH="$env:PATH;$gitUsr"}
