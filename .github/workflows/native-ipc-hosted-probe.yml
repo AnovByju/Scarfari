@@ -1,0 +1,17 @@
+name: Native synthetic IPC handle transfer
+on:
+  push:
+    branches: [release/windows-ipc-hosted-probe]
+permissions:
+  contents: read
+jobs:
+  synthetic-probe:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify capability-free AppContainer synthetic event transfer
+        shell: pwsh
+        run: ./Tests/Test-SyntheticHandleTransfer.ps1
