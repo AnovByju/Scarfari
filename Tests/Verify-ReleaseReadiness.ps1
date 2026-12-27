@@ -28,16 +28,35 @@ foreach($name in @('Scarfari.exe','Scarfari.dll','WebKit2.dll','WebKitWebProcess
     if($signature.Status -ne 'Valid'){Fail "Unverified Authenticode signature: $name ($($signature.Status))"}
 }
 $hashFile=Join-Path $Candidate 'release-integrity.sha256'
-if(!(Test-Path -LiteralPath $hashFile)){Fail 'Missing packaged file-integrity manifest.'}else{
-    $count=0
+$seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+if(!(Test-Path -LiteralPath $app -PathType Container)){Fail 'Missing candidate app directory.'}
+elseif((Get-Item -LiteralPath $app).Attributes -band [IO.FileAttributes]::ReparsePoint){Fail 'Candidate app directory is a reparse point.'}
+elseif(Get-ChildItem -LiteralPath $app -Force -Recurse | Where-Object {($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0} | Select-Object -First 1){Fail 'Candidate app contains a reparse point.'}
+if(!(Test-Path -LiteralPath $hashFile -PathType Leaf)){Fail 'Missing packaged file-integrity manifest.'}
+elseif((Get-Item -LiteralPath $hashFile).Attributes -band [IO.FileAttributes]::ReparsePoint){Fail 'Manifest is a reparse point.'}
+else{
     foreach($line in Get-Content -LiteralPath $hashFile){
         if($line -notmatch '^([A-Fa-f0-9]{64})\s+(.+)$'){Fail 'Invalid integrity entry';continue}
-        $hash=$Matches[1];$file=[IO.Path]::GetFullPath((Join-Path $Candidate $Matches[2]))
-        if(!$file.StartsWith($Candidate+'\',[StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath $file -PathType Leaf)){Fail 'Invalid manifest file scope or missing binary';continue}
+        $hash=$Matches[1];$relative=$Matches[2]
+        if([IO.Path]::IsPathRooted($relative) -or $relative -match '[:\x00-\x1f]' -or (($relative -split '[\\/]') -contains '..')){Fail 'Invalid manifest relative path';continue}
+        try{$file=[IO.Path]::GetFullPath((Join-Path $Candidate $relative))}catch{Fail 'Invalid manifest full path';continue}
+        if(!$file.StartsWith($Candidate.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath $file -PathType Leaf)){Fail 'Invalid manifest file scope or missing binary';continue}
+        if(!$seen.Add($file)){Fail 'Duplicate integrity entry';continue}
+        $node=Get-Item -LiteralPath $file
+        $reparse=$false
+        while($node -and $node.FullName -ne $Candidate){
+            if($node.Attributes -band [IO.FileAttributes]::ReparsePoint){$reparse=$true;break}
+            $node=if($node -is [IO.FileInfo]){$node.Directory}else{$node.Parent}
+        }
+        if($reparse){Fail 'Manifest path contains a reparse point';continue}
         if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash){Fail "Packaged hash mismatch: $([IO.Path]::GetFileName($file))"}
-        $count++
     }
-    if($count -lt 5){Fail 'Incomplete packaged integrity manifest.'}
+    if($seen.Count -lt 5){Fail 'Incomplete packaged integrity manifest.'}
+    if(Test-Path -LiteralPath $app -PathType Container){
+        foreach($file in Get-ChildItem -LiteralPath $app -File -Force -Recurse){
+            if(!$seen.Contains($file.FullName)){Fail "Unlisted packaged file: $($file.Name)"}
+        }
+    }
 }
 # Require a reviewed component/version inventory and a dated human/native advisory attestation.
 $sbom=Join-Path $Candidate 'native-sbom.cdx.json'
