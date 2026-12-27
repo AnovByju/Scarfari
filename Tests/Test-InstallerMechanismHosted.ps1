@@ -152,3 +152,7 @@ try{
 }finally{
     if($active){try{InvokeMsi '/x' $active 'cleanup-uninstall'}catch{Write-Warning 'Synthetic cleanup failed; disposable runner will be destroyed.'}}
 }
+
+# A deliberately failing child gate leaves $LASTEXITCODE nonzero; all required
+# assertions above completed and cleanup executed before this explicit success.
+exit 0
