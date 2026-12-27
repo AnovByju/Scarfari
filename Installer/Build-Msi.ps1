@@ -1,9 +1,40 @@
-param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Output,[Parameter(Mandatory)][string]$Wix)
+param(
+ [Parameter(Mandatory)][string]$Payload,
+ [Parameter(Mandatory)][string]$Output,
+ [Parameter(Mandatory)][string]$Wix,
+ [ValidateSet('Preview','Stable')][string]$Channel='Preview',
+ [string]$PackageVersion='1.0.0',
+ [string]$GStreamerRuntime,
+ [string]$ExpectedSignerThumbprint
+)
 $ErrorActionPreference='Stop'
 $Payload=(Resolve-Path -LiteralPath $Payload).Path
+if($PackageVersion -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$'){throw 'Use a three-field Windows Installer version.'}
+$version=[version]$PackageVersion
+if($version.Major -gt 255 -or $version.Minor -gt 255 -or $version.Build -gt 65535){throw 'Windows Installer version field out of range.'}
+$stable=$Channel -eq 'Stable'
+if($stable){
+  # The actual earlier RC2 MSI already used 1.0.0. A greater three-field
+  # version makes downgrade protection meaningful; fourth fields do not.
+  if($version -le [version]'1.0.0'){throw 'Stable package must be newer than the existing 1.0.0 RC2 MSI.'}
+  if(!$GStreamerRuntime -or $ExpectedSignerThumbprint -notmatch '^[A-Fa-f0-9]{40}$'){throw 'Stable packaging requires the verified runtime and approved signer certificate thumbprint.'}
+  if([IO.Path]::GetFileName($Payload) -ne 'app'){throw 'Stable packaging requires the exact verified candidate app directory.'}
+  $candidate=Split-Path -Parent $Payload
+  & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '../Tests/Verify-ReleaseReadiness.ps1') -Candidate $candidate -GStreamerRuntime $GStreamerRuntime
+  if($LASTEXITCODE -ne 0){throw 'Release readiness verification failed; no stable package created.'}
+  foreach($name in @('Scarfari.exe','Scarfari.dll','WebKit2.dll','WebKitWebProcess.exe','JavaScriptCore.dll')){
+    $sig=Get-AuthenticodeSignature -LiteralPath (Join-Path $Payload $name)
+    if($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -ne $ExpectedSignerThumbprint){throw "Stable file missing expected valid timestamped signature: $name"}
+  }
+}
+$productName=if($stable){"Scarfari $PackageVersion"}elseif($PackageVersion -eq '1.0.0'){'Scarfari v1 RC2'}else{"Scarfari $PackageVersion Preview"}
+$noticeFile=if($stable){'ReleaseNotice.rtf'}else{'PreviewNotice.rtf'}
 if(!(Test-Path "$Payload\scarfari-installed.marker") -or !(Test-Path "$Payload\Scarfari.exe") -or !(Test-Path "$Payload\coreclr.dll")){throw 'Missing complete self-contained payload'}
 if(!(Test-Path -LiteralPath "$Payload\LICENSE") -or !(Test-Path -LiteralPath "$Payload\THIRD_PARTY_NOTICES.md") -or !(Test-Path -LiteralPath "$Payload\Licenses")){throw 'Copy LICENSE, LICENSE-SCOPE.md, THIRD_PARTY_NOTICES.md and Licenses into the staged payload before packaging.'}
-$work=Split-Path -Parent $Output
+$outputPath=[IO.Path]::GetFullPath($Output)
+if($outputPath.StartsWith($Payload.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'MSI output must be outside the payload.'}
+$work=Split-Path -Parent $outputPath
+$Output=$outputPath
 New-Item -ItemType Directory $work -Force|Out-Null
 function Id([string]$s){[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($s.ToLowerInvariant()))).Substring(0,28)}
 function Esc([string]$s){[Security.SecurityElement]::Escape($s)}
@@ -16,22 +47,22 @@ function DirectoryContents([string]$path,[string]$rel,[string]$id){
   $guid=[Guid]::new([byte[]]([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("Scarfari.MSI.Component/"+$rel.ToLowerInvariant()))[0..15]))
   Line "<Component Id='$component' Guid='$guid'>"
   Line "<RegistryValue Root='HKCU' Key='Software\Scarfari\InstallerComponents' Name='$component' Type='integer' Value='1' KeyPath='yes'/>"
-  foreach($f in Get-ChildItem -LiteralPath $path -File|Sort-Object Name){
+  foreach($f in Get-ChildItem -LiteralPath $path -File -Force|Sort-Object Name){
     if($f.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse point in payload'}
     $fid=if($rel -eq '' -and $f.Name -eq 'Scarfari.exe'){'ScarfariExe'}else{'F_'+(Id ($rel+'/'+$f.Name))}
     Line "<File Id='$fid' Source='$(Esc $f.FullName)'/>"
   }
   Line "<RemoveFolder Id='R_$(Id $rel)' Directory='$id' On='uninstall'/>"
   Line '</Component>'
-  foreach($d in Get-ChildItem -LiteralPath $path -Directory|Sort-Object Name){
+  foreach($d in Get-ChildItem -LiteralPath $path -Directory -Force|Sort-Object Name){
     if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse point in payload'}
     $child=$rel+'/'+$d.Name;$did='D_'+(Id $child)
     Line "<Directory Id='$did' Name='$(Esc $d.Name)'>";DirectoryContents $d.FullName $child $did;Line '</Directory>'
   }
 }
 Line '<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">'
-Line '<Package Name="Scarfari v1 RC2" Manufacturer="Anov Byju" Version="1.0.0" UpgradeCode="1f116a30-35ec-49e6-82b5-557346d52306" Scope="perUser" InstallerVersion="500">'
-Line '<MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Scarfari is already installed."/>'
+Line ('<Package Name="'+(Esc $productName)+'" Manufacturer="Anov Byju" Version="'+(Esc $PackageVersion)+'" UpgradeCode="1f116a30-35ec-49e6-82b5-557346d52306" Scope="perUser" InstallerVersion="500">')
+if($stable){Line '<MajorUpgrade DowngradeErrorMessage="A newer version of Scarfari is already installed."/>'}else{Line '<MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Scarfari is already installed."/>'}
 # Preserve the user's selected per-user install path across maintenance and upgrades.
 Line '<Property Id="PREVIOUSINSTALLFOLDER" Secure="yes"><RegistrySearch Id="RememberScarfariInstallFolder" Root="HKCU" Key="Software\Scarfari\Installer" Name="InstallFolder" Type="raw"/></Property>'
 Line '<SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSINSTALLFOLDER]" Before="CostInitialize" Sequence="both" Condition="PREVIOUSINSTALLFOLDER AND NOT INSTALLFOLDER"/>'
@@ -60,10 +91,16 @@ Line '<Feature Id="Main" Title="Scarfari" Level="1"><ComponentRef Id="BrowserReg
 foreach($ref in $refs){Line "<ComponentRef Id='$ref'/>"}
 Line '</Feature>'
 Line '<ui:WixUI Id="WixUI_Minimal"/>'
-Line '<WixVariable Id="WixUILicenseRtf" Value="PreviewNotice.rtf"/>'
+Line ('<WixVariable Id="WixUILicenseRtf" Value="'+$noticeFile+'"/>')
 Line '</Package></Wix>'
-# Keep the UI notice clear: this is an unsigned RC, not a security-cleared release.
-'{\rtf1\ansi Scarfari v1 release candidate.\par Experimental, unsigned browser for local evaluation only. The native WebKit/GStreamer dependency review and signing are incomplete. Do not use for sensitive browsing. Windows default-app choices remain under your control.}' | Set-Content -LiteralPath (Join-Path $work 'PreviewNotice.rtf') -Encoding ascii
+# Preview warnings remain explicit. Stable metadata is gated above, and the
+# outer MSI still needs a trusted signature and exact-file install testing.
+$notice=if($stable){
+  '{\rtf1\ansi Scarfari '+$PackageVersion+'.\par WebKit browser for Windows. Windows default-app choices remain under your control. See the included license and third-party notices.}'
+}else{
+  '{\rtf1\ansi Scarfari release candidate.\par Experimental, unsigned browser for local evaluation only. The native WebKit/GStreamer dependency review and signing are incomplete. Do not use for sensitive browsing. Windows default-app choices remain under your control.}'
+}
+$notice | Set-Content -LiteralPath (Join-Path $work $noticeFile) -Encoding ascii
 $wxs=Join-Path $work 'Scarfari.wxs'
 $xml.ToString().Replace('SourceFile="Scarfari.exe"','SourceFile="'+(Esc (Join-Path $Payload 'Scarfari.exe'))+'"')|Set-Content -LiteralPath $wxs -Encoding utf8
 Push-Location $work

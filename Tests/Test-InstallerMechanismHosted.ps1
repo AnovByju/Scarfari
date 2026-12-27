@@ -47,8 +47,42 @@ $msiA=Join-Path $work 'package-a/Scarfari-synthetic-A.msi'
 if(!(Test-Path -LiteralPath $msiA -PathType Leaf)){throw 'First MSI not created'}
 'fixture B' | Set-Content -LiteralPath $marker
 $msiB=Join-Path $work 'package-b/Scarfari-synthetic-B.msi'
-& (Join-Path $root 'Installer/Build-Msi.ps1') -Payload $payload -Output $msiB -Wix $wix
+& (Join-Path $root 'Installer/Build-Msi.ps1') -Payload $payload -Output $msiB -Wix $wix -PackageVersion '1.0.1'
 if(!(Test-Path -LiteralPath $msiB -PathType Leaf)){throw 'Second MSI not created'}
+# Check actual MSI metadata (do not infer it from the filename).
+function MsiProperty([string]$path,[string]$key){
+    $installer=New-Object -ComObject WindowsInstaller.Installer
+    $db=$installer.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$installer,@($path,0))
+    $view=$db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@('SELECT `Property`, `Value` FROM `Property`'))
+    $view.GetType().InvokeMember('Execute','InvokeMethod',$null,$view,$null)|Out-Null
+    while($rec=$view.GetType().InvokeMember('Fetch','InvokeMethod',$null,$view,$null)){
+        if($rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@(1)) -eq $key){return $rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@(2))}
+    }
+    throw "MSI property missing: $key"
+}
+if((MsiProperty $msiA 'ProductVersion') -ne '1.0.0' -or (MsiProperty $msiB 'ProductVersion') -ne '1.0.1' -or (MsiProperty $msiB 'ProductName') -notmatch 'Preview'){throw 'Actual preview MSI metadata differs from intended version/channel'}
+if((MsiProperty $msiA 'UpgradeCode') -ne (MsiProperty $msiB 'UpgradeCode')){throw 'Upgrade family changed'}
+$stableOut=Join-Path $work 'must-not-build/Scarfari-stable.msi'
+$blocked=$false
+try{& (Join-Path $root 'Installer/Build-Msi.ps1') -Payload $payload -Output $stableOut -Wix $wix -Channel Stable -PackageVersion '1.0.1'}catch{$blocked=$_.Exception.Message -match 'verified runtime and approved signer'}
+if(!$blocked -or (Test-Path -LiteralPath $stableOut)){throw 'Stable packaging did not reject missing signer/runtime'}
+Write-Output 'PASS: actual preview versions and stable credential gate.'
+# Fail-closed manifest test: never substitute this fixture for a release.
+$gateDir=Join-Path $work 'manifest-fixture'
+$gateApp=Join-Path $gateDir 'app'
+$gateGst=Join-Path $gateDir 'gst'
+New-Item -ItemType Directory -Path $gateApp,$gateGst | Out-Null
+$entries=@()
+foreach($n in 1..6){
+    $file=Join-Path $gateApp "fixture-$n.txt"
+    "synthetic test file $n" | Set-Content -LiteralPath $file
+    if($n -le 5){$entries+=((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash+"  app\fixture-$n.txt")}
+}
+$entries+=$entries[0]
+$entries|Set-Content -LiteralPath (Join-Path $gateDir 'release-integrity.sha256')
+$gateOutput=& pwsh -NoProfile -NonInteractive -File (Join-Path $root 'Tests/Verify-ReleaseReadiness.ps1') -Candidate $gateDir -GStreamerRuntime $gateGst 2>&1 | Out-String
+if($LASTEXITCODE -eq 0 -or $gateOutput -notmatch 'Duplicate integrity entry' -or $gateOutput -notmatch 'Unlisted packaged file: fixture-6.txt'){Write-Output $gateOutput;throw 'Manifest gate did not reject duplicate and unlisted files'}
+Write-Output 'PASS: manifest gate rejects duplicate entries and unlisted payload files.'
 $custom=Join-Path $work 'custom install with spaces'
 $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) 'Scarfari.lnk'
 function InvokeMsi([string]$mode,[string]$msi,[string]$label,[string]$directory=''){
@@ -100,14 +134,25 @@ try{
     InvokeMsi '/i' $msiA 'custom-install' $custom
     $active=$msiA
     AssertInstalled $custom
-    InvokeMsi '/i' $msiB 'same-version-upgrade'
+    InvokeMsi '/i' $msiB 'newer-version-upgrade'
     $active=$msiB
     AssertInstalled $custom
     if((Get-Content -LiteralPath (Join-Path $custom 'scarfari-installed.marker') -Raw).Trim() -ne 'fixture B'){throw 'Upgrade did not replace the packaged marker'}
+    $downgradeLog=Join-Path $work 'downgrade.log'
+    $process=Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msiA`" /qn /norestart /l*v `"$downgradeLog`"" -Wait -PassThru
+    if($process.ExitCode -eq 0){throw 'Older preview incorrectly installed over newer package'}
+    if((Get-Content -LiteralPath $downgradeLog -Raw) -notmatch 'A newer version of Scarfari is already installed'){throw 'Old MSI failed for an unverified reason'}
+    AssertInstalled $custom
+    if((Get-Content -LiteralPath (Join-Path $custom 'scarfari-installed.marker') -Raw).Trim() -ne 'fixture B'){throw 'Failed downgrade modified new payload'}
+    Write-Output 'PASS: older preview rejected, newer payload unchanged.'
     InvokeMsi '/x' $msiB 'custom-uninstall'
     $active=$null
     AssertRemoved $custom
-    Write-Output 'PASS: actual WiX generator with synthetic payload: clean install, custom directory, upgrade, uninstall, shortcut, registration and profile sentinel. Actual browser MSI remains untested.'
+    Write-Output 'PASS: actual WiX generator with synthetic payload: clean install, custom directory, versioned upgrade, downgrade rejection, uninstall, shortcut, registration and profile sentinel. Actual browser MSI remains untested.'
 }finally{
     if($active){try{InvokeMsi '/x' $active 'cleanup-uninstall'}catch{Write-Warning 'Synthetic cleanup failed; disposable runner will be destroyed.'}}
 }
+
+# A deliberately failing child gate leaves $LASTEXITCODE nonzero; all required
+# assertions above completed and cleanup executed before this explicit success.
+exit 0
