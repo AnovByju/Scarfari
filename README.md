@@ -44,3 +44,7 @@ Original Scarfari code: [MIT](LICENSE). See [license scope](LICENSE-SCOPE.md) an
 ## Public source snapshot
 
 This source-only update uses an original placeholder icon, not the supplied film image. No MSI, native runtime, user profile, symbol files, build outputs or private test data are included. The experimental native build scripts use SCARFARI_NATIVE_TEST_ROOT and SCARFARI_MANAGED_TEST_ROOT where needed. Windows builds still require a separately prepared compatible runtime. Release remains blocked by native security, license/source provenance and signing.
+
+## Support development
+
+If you enjoy this project, [buy me a coffee](https://buymeacoffee.com/anov). Thank you for supporting independent development!
