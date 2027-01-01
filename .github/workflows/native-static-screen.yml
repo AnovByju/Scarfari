@@ -1,0 +1,62 @@
+name: Independent native static malware screening
+on:
+  push:
+    branches: ['security/clean-rebuild']
+    paths: ['.github/workflows/native-static-screen.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-clamav:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm upstream build and exact revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --fail --silent --show-error 'https://build.webkit.org/api/v2/builders/1192/builds/26970' > "$RUNNER_TEMP/build.json"
+          id="$(python -c 'import json,sys; b=json.load(open(sys.argv[1]))["builds"]; assert len(b)==1 and b[0]["complete"] and b[0]["results"]==0; print(int(b[0]["buildid"]))' "$RUNNER_TEMP/build.json")"
+          curl --proto '=https' --fail --silent --show-error "https://build.webkit.org/api/v2/builds/$id/properties" > "$RUNNER_TEMP/properties.json"
+          grep -q '47c7a5771df7f7cb01f3a7b7b618600ae120544e' "$RUNNER_TEMP/properties.json"
+      - name: Obtain current official ClamAV signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
+          mkdir "$RUNNER_TEMP/clam-db"
+          printf 'DatabaseDirectory %s\nDatabaseMirror database.clamav.net\n' "$RUNNER_TEMP/clam-db" > "$RUNNER_TEMP/freshclam.conf"
+          freshclam --config-file="$RUNNER_TEMP/freshclam.conf" --stdout
+          test -s "$RUNNER_TEMP/clam-db/daily.cvd" || test -s "$RUNNER_TEMP/clam-db/daily.cld"
+          clamscan --database="$RUNNER_TEMP/clam-db" --version
+      - name: Obtain official upstream archive without running binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/webkit-upstream.zip"
+          curl --proto '=https' --fail --silent --show-error --location --max-time 600 -o "$zip" 'https://s3-us-west-2.amazonaws.com/archives.webkit.org/win-x86_64-release/330941@main.zip'
+          test "$(stat -c %s "$zip")" = '499833347'
+          sha256sum "$zip"
+          python Fetch-Engine.py "$zip"
+      - name: Scan selected fresh baseline runtime, fail closed on detections and errors
+        shell: bash
+        run: |
+          set -euo pipefail
+          clamscan --database="$RUNNER_TEMP/clam-db" --official-db-only=yes --recursive --infected --max-filesize=2000M --max-scansize=2000M --alert-exceeds-max=yes --alert-encrypted=yes --log="$RUNNER_TEMP/scan.log" runtime/engine
+          python - <<'PY'
+          import hashlib,json,pathlib,re,os
+          root=pathlib.Path('runtime/engine')
+          expected=json.loads(pathlib.Path('runtime/engine-sha256.json').read_text())
+          actual={p.name:hashlib.file_digest(p.open('rb'),'sha256').hexdigest() for p in root.iterdir() if p.is_file()}
+          assert actual==expected and actual, 'Staged inventory changed'
+          log=pathlib.Path(os.environ['RUNNER_TEMP'],'scan.log').read_text()
+          scanned=re.search(r'Scanned files:\s*(\d+)',log)
+          assert scanned and int(scanned.group(1))==len(actual), 'Not every selected file was scanned'
+          assert re.search(r'Infected files:\s*0\b',log), 'No verified zero-detection result'
+          print(f'Static scan: {len(actual)} unchanged baseline files; zero ClamAV detections.')
+          PY
+          echo 'This is an additional static scan, NOT a substitute for the required Windows Defender scan. No binaries are executed, packaged or uploaded.'
