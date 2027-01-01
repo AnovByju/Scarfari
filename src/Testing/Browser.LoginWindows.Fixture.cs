@@ -113,7 +113,7 @@ internal sealed partial class Browser
 
         internal PopupFixtureServer()
         {
-            _listener.Start();
+            LocalOriginPolicy.StartFixture(_listener);
             Origin=$"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
             _=Serve(_cancel.Token);
         }

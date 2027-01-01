@@ -7,6 +7,7 @@ internal sealed class ScarfariContextMenu : ContextMenuStrip
     private readonly GlassMenuRenderer _glass;
     private readonly PopupShadow _shadow=new();
     private readonly Dictionary<ToolStripDropDown,PopupShadow> _submenuShadows=[];
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool PageStyle {get;init;}
     private readonly bool _websiteStyle;
     internal bool WebsiteStyleForCheck=>_websiteStyle;
@@ -19,6 +20,7 @@ internal sealed class ScarfariContextMenu : ContextMenuStrip
     private long _motionStart;
     private PageMenuReveal? _pageReveal, _closingPageReveal;
     private bool _captureWeak;
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Point? PageMenuAnchor { get; set; }
     internal bool PageMenuAnimationForFixture => _pageReveal is { IsDisposed:false, CompactForFixture:true };
     internal void FinishPageAnimationForFixture()=>FinishPageReveal();

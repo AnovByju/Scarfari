@@ -104,7 +104,7 @@ internal sealed partial class SafariDownloads
             };
             if(!PopupMaterial.CheckTintForFixture())return Fail("popup tint and preserved Start Page Edit veil");
             if(PopupMaterial.SeamlessFrostFailureForFixture() is {} frostFailure)return Fail(frostFailure);
-            if(!DownloadFileIcons.CheckForFixture())return Fail("Meridian file artwork, extension lookup or bounded cache");
+            if(!DownloadFileIcons.CheckForFixture())return Fail("Scarfari file artwork, extension lookup or bounded cache");
             if(!DownloadIconMotion.CheckForFixture())return Fail("download icon animation rendering or timing");
             var probe=Transfer("progress.txt");probe.Bytes=25;probe.Expected=100;downloads._rows.Add(probe);
             if(downloads.ToolbarProgress()!=new DownloadIconState(1,.25f))return Fail("determinate progress");
@@ -140,7 +140,7 @@ internal sealed partial class SafariDownloads
                 if(manual.CompletionOnly || manual.CompletionLayoutForFixture().Count!=3)return Fail("manual full history view");
             }
             downloads._rows.Clear();
-            if(!TryFileDrop(good,out var drop)||drop?.GetData(DataFormats.FileDrop) is not string[] paths ||
+            if(!TryFileDrop(good,out var drop)||drop is null || !drop.TryGetData<string[]>(DataFormats.FileDrop,false,out var paths) || paths is null ||
                 paths.Length!=1 || paths[0]!=good.Target)return Fail("native FileDrop payload");
             var unfinished=Transfer("unfinished.txt");File.WriteAllText(unfinished.Staging!,"partial");
             if(TryFileDrop(unfinished,out _))return Fail("partial file drag");

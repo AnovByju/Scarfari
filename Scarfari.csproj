@@ -2,12 +2,15 @@
   <PropertyGroup>
     <ApplicationManifest>Scarfari.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/Brand/Scarfari.ico</ApplicationIcon>
-    <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion><EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
     <UseWindowsForms>true</UseWindowsForms><Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings><PlatformTarget>x64</PlatformTarget>
-    <AssemblyName>Scarfari</AssemblyName><Version>1.0.0-rc.2</Version>
+    <AssemblyName>Scarfari</AssemblyName><Version>1.0.1</Version>
     <Deterministic>true</Deterministic><PathMap>$(MSBuildProjectDirectory)=/_/Scarfari</PathMap>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType><DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ScarfariProduction)' == 'true'">
+    <DefineConstants>$(DefineConstants);SCARFARI_PRODUCTION</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="TestResults/**/*.cs;runtime/**/*.cs" />

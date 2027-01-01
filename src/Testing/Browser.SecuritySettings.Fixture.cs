@@ -14,7 +14,7 @@ internal sealed partial class Browser
 
         internal SecurityLoopback()
         {
-            _listener.Start();
+            LocalOriginPolicy.StartFixture(_listener);
             Address=$"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
             _=Serve(_cancel.Token);
         }

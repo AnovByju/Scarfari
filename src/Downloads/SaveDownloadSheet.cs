@@ -132,6 +132,7 @@ internal sealed class SaveDownloadSheet : Form
             UseMnemonic=false;
             Expanded=false;
         }
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal bool Expanded
         {
             get=>_expanded;

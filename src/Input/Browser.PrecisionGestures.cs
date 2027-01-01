@@ -303,6 +303,11 @@ internal static class PrecisionGestureFixture
     {
         var frames=new List<TouchpadPinchFrame>();
         var tracked=new PrecisionPinchRecognizer(frames.Add);
+        // A vertical pan with an uneven lift must stay a scroll.
+        tracked.Update(1,2,100,0,1100,0,TouchpadOverviewMode.Open);
+        tracked.Update(1,2,102,100,1095,90,TouchpadOverviewMode.None);
+        tracked.Update(1,2,300,120,900,110,TouchpadOverviewMode.None);
+        if(tracked.ContactCountChanged(0)!=TouchpadOverviewMode.None || frames.Count!=0)return false;
         void Replay(double left,double right) => tracked.Update(1,2,left,0,right,0,TouchpadOverviewMode.None);
         tracked.Update(1,2,100,0,1100,0,TouchpadOverviewMode.Open);
         Replay(164,1036); Replay(244,956); Replay(177,1023);

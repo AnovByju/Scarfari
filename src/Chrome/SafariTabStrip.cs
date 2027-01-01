@@ -592,6 +592,7 @@ internal sealed class SafariTabStrip : Panel
         internal event Action<bool>? PreviewHoverChanged;
         internal event Action? PreviewPressed;
         internal event Action? SiteIconChanged;
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal bool Video {
             get => _video;
             set { if (_video != value) { _video = value; _face.Invalidate(); SiteIconChanged?.Invoke(); } }

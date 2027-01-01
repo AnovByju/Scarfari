@@ -1,6 +1,6 @@
 # Scarfari
 
-An experimental WebKit Windows browser created by Anov Byju, with the help of Robot. This source snapshot accompanies the local v1.0.0 RC1 installer. It is not a security-cleared stable release.
+An experimental WebKit Windows browser created by Anov Byju, with the help of Robot. This source-only development snapshot updates the managed shell to Scarfari 1.0.1 W63 (January 2027). It is not a security-cleared stable release.
 
 ## Rendering engine
 
@@ -27,11 +27,11 @@ Normal browsing, YouTube, and the custom media player use the Windows WebKit por
 - docs/reports — historical reports; their observations apply to their original builds.
 
 ## Build
-Run from this directory on Windows x64 with the .NET 8 SDK:
+Run from this directory on Windows x64 with the .NET 10 SDK (10.0.405):
     dotnet restore Scarfari.csproj --locked-mode
     dotnet build Scarfari.csproj -c Release --no-restore
 
-The managed source compiles without local WebKit binaries. To run the full app, stage a compatible engine and dependencies as described in ENGINE.md and engine-experiments/gstreamer-mse/README.md. The baseline upstream CI archive is not interchangeable with the patched native runtime used by RC1. Run.ps1 is the developer entry point. The MSI generator expects a prepared self-contained app/runtime payload, not the source folder alone.
+The managed source compiles without local WebKit binaries. To run the full app, stage a compatible engine and dependencies as described in ENGINE.md and engine-experiments/gstreamer-mse/README.md. The baseline upstream CI archive is not interchangeable with the patched native runtime used by local previews. Run.ps1 is the developer entry point. The MSI generator expects a prepared self-contained app/runtime payload, not the source folder alone.
 
 The installer offers Settings > General > Make Default Browser and registers HTTP/HTTPS capabilities without changing user defaults. The release candidate uses the normal Windows Default Apps consent flow.
 
@@ -43,7 +43,7 @@ Original Scarfari code: [MIT](LICENSE). See [license scope](LICENSE-SCOPE.md) an
 
 ## Public source snapshot
 
-This source-only update uses an original placeholder icon, not the supplied film image. No MSI, native runtime, user profile, symbol files, build outputs or private test data are included. The experimental native build scripts use SCARFARI_NATIVE_TEST_ROOT and SCARFARI_MANAGED_TEST_ROOT where needed. Windows builds still require a separately prepared compatible runtime. Release remains blocked by native security, license/source provenance and signing.
+This source-only update uses the existing public placeholder artwork and resource paths, not the private W63 artwork. It incorporates the W63 managed shell changes, but does not contain the W63 native runtime or represent a byte-reproducible W63 installer. No MSI, native runtime, user profile, symbol files, build outputs or private test data are included. The experimental native build scripts use SCARFARI_NATIVE_TEST_ROOT and SCARFARI_MANAGED_TEST_ROOT where needed. Windows builds still require a separately prepared compatible runtime. Release remains blocked by native security, license/source provenance and signing.
 
 ## Support development
 

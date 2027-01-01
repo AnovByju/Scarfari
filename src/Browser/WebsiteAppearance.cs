@@ -177,7 +177,6 @@ internal static class WebsiteAppearance
                         filter:none !important;
                         visibility:hidden !important;
                     }
-                    ytd-watch-flexy #ytd-player { border-radius:0 !important }
                     ytd-watch-flexy ytd-comment-thread-renderer {
                         content-visibility:auto;
                         contain-intrinsic-block-size:auto 112px;
@@ -203,6 +202,8 @@ internal static class WebsiteAppearance
     private const string Script = """
         (() => {
             if (!/^https?:$/.test(location.protocol) || matchMedia('(forced-colors: active)').matches) return;
+            // YouTube themes its own player, including SVG controls and captions.
+            if (/(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(location.hostname)) return;
             const inversion = 'invert(1) hue-rotate(180deg)';
             const selector = 'img,video,canvas,svg image,iframe,object,embed';
             const preserved = new Map();

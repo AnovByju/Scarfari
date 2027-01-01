@@ -52,6 +52,7 @@ internal static class GlassControlPaint
 
 internal sealed class GlassSettingsButton : Button
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool Primary {get;init;}
     private bool _hot,_down;
     internal GlassSettingsButton()
@@ -82,6 +83,7 @@ internal sealed class GlassSettingsButton : Button
 
 internal sealed class GlassSettingsChoice : ComboBox
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool Compact {get;init;}
     private bool _hot;
     internal GlassSettingsChoice()

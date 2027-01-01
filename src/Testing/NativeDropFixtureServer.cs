@@ -10,7 +10,7 @@ internal sealed class NativeDropFixtureServer : IDisposable
     private readonly string _html;
     private int _uploads;
     internal NativeDropFixtureServer(string html) {
-        _html=html;_listener.Start();
+        _html=html;LocalOriginPolicy.StartFixture(_listener);
         _=Task.Run(Serve);
     }
     internal string Address=>$"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/";

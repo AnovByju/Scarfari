@@ -6,7 +6,7 @@ internal sealed class MediaPresentationFixtureServer : IDisposable
 {
     private readonly TcpListener _server=new(IPAddress.Loopback,0);
     private readonly byte[] _video; private readonly bool _mse;
-    internal MediaPresentationFixtureServer(string path,bool mse=false){_mse=mse;_video=File.ReadAllBytes(path);_server.Start();_=Task.Run(Listen);}
+    internal MediaPresentationFixtureServer(string path,bool mse=false){_mse=mse;_video=File.ReadAllBytes(path);LocalOriginPolicy.StartFixture(_server);_=Task.Run(Listen);}
     internal string Url=>$"http://127.0.0.1:{((IPEndPoint)_server.LocalEndpoint).Port}/video";
     internal string SoakUrl=>Url+"?soak=1";
     internal string Blank=>$"http://127.0.0.1:{((IPEndPoint)_server.LocalEndpoint).Port}/blank";
@@ -85,11 +85,11 @@ internal sealed partial class Browser
         string Title(Tab? t)=>t?.Page is nint p&&p!=0?Kit.ConsumeString(Kit.WKPageCopyTitle(p)):"";
         string title=Title(_mediaFixtureSource);
         void Done(string msg,int code){_mediaFixture?.Dispose();EndMediaPresentation(false);FinishSmoke(msg,code);}
-        bool MenuClick(string text){
+        bool StartCustomPlayer(){
             using var menu=CreatePageMenu(_mediaFixtureSource!);
-            var item=menu.Items.OfType<ToolStripMenuItem>().FirstOrDefault(i=>i.Text==text);
-            if(item==null||!item.Enabled)return false;
-            item.PerformClick();return true;
+            if(menu.Items.Count!=9 || !MediaAvailable(_mediaFixtureSource!))return false;
+            ToggleCustomMediaPlayer(_mediaFixtureSource!);
+            return true;
         }
         void Script(string script)=>PageMediaPresentation.Run(_mediaFixturePage,script,result=>_mediaFixtureData=result);
         bool Original()=>_mediaFixtureSource!.Page==_mediaFixturePage&&_mediaFixtureSource.Window==_mediaFixtureHwnd&&_mediaFixtureSource.Host.Parent==_mediaFixtureParent;
@@ -108,7 +108,7 @@ internal sealed partial class Browser
             if(Environment.TickCount64>_mediaFixtureDeadline||Environment.TickCount64>_mediaPhaseDeadline)throw new InvalidOperationException($"phase={_mediaFixturePhase}; title={title}; state={_mediaFixtureData}");
             if(_mediaFixturePhase==1&&title.StartsWith("pip|playing|")&&_toolbar.MediaButtonForFixture){
                 _mediaFixturePage=current.Page;_mediaFixtureHwnd=current.Window;_mediaFixtureParent=current.Host.Parent;
-                if(!MenuClick("Use Scarfari video player"))throw new InvalidOperationException("custom page menu item missing");
+                if(!StartCustomPlayer())throw new InvalidOperationException("unexpected page menu or missing player");
                 _mediaFixturePhase=2;return;
             }
             if(_mediaFixturePhase==2&&_mediaSession is {Starting:false,Window:null}&&_fullscreen&&!MediaCurtainAnimating&&title.Contains("|site|focused|same")){
@@ -199,7 +199,7 @@ internal sealed partial class Browser
             if(_mediaFixturePhase==14&&title.StartsWith("pip|playing|")&&_toolbar.MediaButtonForFixture){
                 _mediaFixturePage=_mediaFixtureSource!.Page;_mediaFixtureHwnd=_mediaFixtureSource.Window;_mediaFixtureParent=_mediaFixtureSource.Host.Parent;_soakPageReady=Environment.TickCount64;
                 if(_mediaChurnRound%3==0){
-                    if(!MenuClick("Use Scarfari video player"))throw new InvalidOperationException("custom player menu unavailable");
+                    if(!StartCustomPlayer())throw new InvalidOperationException("unexpected page menu or missing player");
                     _mediaFixturePhase=18;
                 }else{_soakFloatStart=Environment.TickCount64;_toolbar.ClickMediaForFixture();_mediaFixturePhase=15;}
                 return;

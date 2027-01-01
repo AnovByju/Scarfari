@@ -1,6 +1,8 @@
 internal sealed partial class PreferencesWindow
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<PrivacyDataKinds,Task>? ClearPrivacyWebsiteData {get;set;}
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<bool>? PrivacyTrackingApplied {get;set;}
     private readonly Button _privacyHelp=new GlassSettingsButton {Text="?",AccessibleName="Privacy help",
         Visible=false,Anchor=AnchorStyles.Bottom|AnchorStyles.Right};
@@ -53,15 +55,8 @@ internal sealed partial class PreferencesWindow
                 _status.Text="This WebKit build did not apply tracking prevention.";
         };
         SearchRow("Website tracking:",tracking);
-        var maskInfo=new Label {Text="Hide IP address from trackers (unavailable)",AccessibleName="Hide IP address from trackers: unavailable",
-            Tag="PrivacyHint",Width=Px(480),TextAlign=ContentAlignment.MiddleLeft};
-        SearchRow("Hide IP address:",maskInfo,24,10);
         PrivacyNote("Scarfari does not include an IP-masking relay.\nCross-site tracking prevention does not hide your IP address.",42);
         SearchRow("Website data:",manage,25,13);
-        var privateInfo=new Label {Text="Require password to view locked tabs (unavailable)",
-            AccessibleName="Require password to view locked tabs: unavailable",Tag="PrivacyHint",
-            Width=Px(485),TextAlign=ContentAlignment.MiddleLeft};
-        SearchRow("Private Browsing:",privateInfo,24,11);
         ColorPrivacyRows();
     }
 

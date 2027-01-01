@@ -2,9 +2,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Text.Json;
 
-// Meridian's original packaged file artwork, drawn using its high-resolution
-// PNG fallback rather than adding a WebView or SVG renderer. Never inspect or
-// open the downloaded file; extension matching uses only the display name.
+// Original Scarfari file icons. Match display names without opening downloaded files.
 internal static class DownloadFileIcons
 {
     private const string Prefix="Scarfari.FileIcons.";

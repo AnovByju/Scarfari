@@ -153,7 +153,7 @@ internal sealed partial class NavigationVisualCheck : IDisposable
     private readonly bool _bridgeCheck = Environment.GetEnvironmentVariable("SCARFARI_QA_SCRIPT_BRIDGE") == "1";
     internal NavigationVisualCheck()
     {
-        _listener.Start();
+        LocalOriginPolicy.StartFixture(_listener);
         _ = Serve();
     }
     private string UriFor(string id) => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/{id}";

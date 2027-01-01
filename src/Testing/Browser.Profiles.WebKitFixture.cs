@@ -11,7 +11,7 @@ internal sealed partial class Browser
         internal string Base{get;}
         internal ProfileCookieServer()
         {
-            _listener.Start();
+            LocalOriginPolicy.StartFixture(_listener);
             Base=$"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
             _=Serve(_cancel.Token);
         }
@@ -46,13 +46,14 @@ internal sealed partial class Browser
     private ProfileCookieServer? _profileFixtureServer;
     private int _profileFixtureTick,_profileFixturePhase;
     private bool _profileFixturePassed;
+    private string _profileFixtureWorkId="",_profileFixtureSchoolId="";
 
-    private nint OpenProfileFixtureStore(out PreviewSiteSession? owner)
+    private nint OpenProfileFixtureStore(string id,out PreviewSiteSession? owner)
     {
         const string key="SCARFARI_QA_SESSION_ID";
         string? former=Environment.GetEnvironmentVariable(key);
         try{
-            Environment.SetEnvironmentVariable(key,Guid.NewGuid().ToString("N"));
+            Environment.SetEnvironmentVariable(key,id);
             return PreviewSiteSession.Open(true,true,out owner);
         }finally{Environment.SetEnvironmentVariable(key,former);}
     }
@@ -66,16 +67,30 @@ internal sealed partial class Browser
     private int CheckProfileCookies()
     {
         if(_profileFixturePassed)return 1;
-        if(++_profileFixtureTick>55)return StopProfileCookieFixture(false);
+        if(++_profileFixtureTick>90)return StopProfileCookieFixture(false);
         try{
             if(_profileFixturePhase==0){
-                var work=OpenProfileFixtureStore(out _profileFixtureWorkStore);
-                var school=OpenProfileFixtureStore(out _profileFixtureSchoolStore);
+                var migrationRoot=Path.Combine(Path.GetTempPath(),"Scarfari Profile Fixture",Guid.NewGuid().ToString("N"));
+                if(!NetworkProfileStorage.CheckMigration(migrationRoot))return StopProfileCookieFixture(false);
+                _profileFixtureWorkId=Guid.NewGuid().ToString("N");
+                _profileFixtureSchoolId=Guid.NewGuid().ToString("N");
+                var work=OpenProfileFixtureStore(_profileFixtureWorkId,out _profileFixtureWorkStore);
+                var school=OpenProfileFixtureStore(_profileFixtureSchoolId,out _profileFixtureSchoolStore);
                 if(work==0 || school==0 || work==school)return StopProfileCookieFixture(false);
                 _profileFixtureServer=new ProfileCookieServer();
                 _profileFixtureWork=MakeProfileFixtureTab(work);_profileFixtureSchool=MakeProfileFixtureTab(school);
                 _profileFixturePhase=1;
                 _profileFixtureWork.BeginVisitFromStart(_profileFixtureServer.Base+"/write");
+                return 0;
+            }
+            if(_profileFixturePhase==4){
+                var logical=Path.Combine(Path.GetTempPath(),"Scarfari Profile Fixture",_profileFixtureWorkId);
+                if(!NetworkProfileStorage.FixtureHasStore(logical,true))return 0;
+                Console.Error.WriteLine("Profile fixture: durable SQLite header verified.");
+                var reopened=OpenProfileFixtureStore(_profileFixtureWorkId,out _profileFixtureWorkStore);
+                if(reopened==0)return StopProfileCookieFixture(false);
+                _profileFixtureWork=MakeProfileFixtureTab(reopened);
+                _profileFixturePhase=5;_profileFixtureWork.BeginVisitFromStart(_profileFixtureServer!.Base+"/read");
                 return 0;
             }
             var workTab=_profileFixtureWork!;var schoolTab=_profileFixtureSchool!;
@@ -97,15 +112,25 @@ internal sealed partial class Browser
             string observed=Title(workTab);
             if(observed=="CookieAbsent")return StopProfileCookieFixture(false);
             if(observed!="CookiePresent")return 0;
-            WKPageSetPageZoomFactor(workTab.Page,1.5);
-            return StopProfileCookieFixture(PagePercent(workTab)==150 && PagePercent(schoolTab)==100);
+            if(_profileFixturePhase==3){
+                WKPageSetPageZoomFactor(workTab.Page,1.5);
+                if(PagePercent(workTab)!=150 || PagePercent(schoolTab)!=100)return StopProfileCookieFixture(false);
+                // Dispose the first data store and create a fresh store for exactly the same logical profile.
+                _profileFixtureWork!.Dispose();_profileFixtureWork=null;
+                _profileFixtureWorkStore!.Dispose();_profileFixtureWorkStore=null;
+                _profileFixturePhase=4;
+                return 0;
+            }
+            return StopProfileCookieFixture(true);
         }catch(Exception ex) when(ex is IOException or SocketException or EntryPointNotFoundException or InvalidOperationException){
+            Console.Error.WriteLine("Profile fixture failed: "+ex.GetType().Name+" "+ex.Message);
             return StopProfileCookieFixture(false);
         }
     }
 
     private int StopProfileCookieFixture(bool success)
     {
+        Console.Error.WriteLine("Profile fixture: phase="+_profileFixturePhase+" tick="+_profileFixtureTick+" result="+success);
         _profileFixtureWork?.Dispose();_profileFixtureWork=null;
         _profileFixtureSchool?.Dispose();_profileFixtureSchool=null;
         _profileFixtureWorkStore?.Dispose();_profileFixtureWorkStore=null;

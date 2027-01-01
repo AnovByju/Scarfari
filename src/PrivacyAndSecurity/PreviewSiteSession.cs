@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 internal sealed class PreviewSiteSession : IDisposable
 {
@@ -37,14 +39,19 @@ internal sealed class PreviewSiteSession : IDisposable
             owner=new PreviewSiteSession(root,existing);
             return existing.Store;
         }
-        string data=Path.Combine(root,"Data"), cache=Path.Combine(root,"Cache");
-        foreach(var path in new[]{Path.GetDirectoryName(root)!,root,data,cache}){
+        foreach(var path in new[]{Path.GetDirectoryName(root)!,root}) {
             var item=Directory.CreateDirectory(path);
-            if((item.Attributes & FileAttributes.ReparsePoint)!=0) throw new IOException("The Scarfari site profile cannot be redirected.");
+            if((item.Attributes&FileAttributes.ReparsePoint)!=0) throw new IOException("The Scarfari site profile cannot be redirected.");
         }
         var guard=new FileStream(Path.Combine(root,"owner.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         nint nativeData=0,nativeCache=0,config=0;
         try{
+            string storage=NetworkProfileStorage.Open(root,Program.IsAutomatedFixture);
+            string data=Path.Combine(storage,"Data"), cache=Path.Combine(storage,"Cache");
+            foreach(var path in new[]{data,cache}){
+                var item=Directory.CreateDirectory(path);
+                if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("The isolated site profile cannot be redirected.");
+            }
             nativeData=Kit.WKStringCreateWithUTF8CString(data);
             nativeCache=Kit.WKStringCreateWithUTF8CString(cache);
             config=WKWinScarfariProfileConfigurationCreate(nativeData,nativeCache);

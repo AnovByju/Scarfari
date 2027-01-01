@@ -87,7 +87,9 @@ internal sealed class ScarfariWindows : ApplicationContext
 
 internal sealed partial class Browser
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal ScarfariWindows.Session? InitialSavedSession {get;set;}
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool SuppressAppearanceReview {get;set;}
     internal void OpenExternalBrowserAddress(string address){if(IsDisposed)return;if(_items.Count>=20){ScarfariWindows.Active?.NewWindow()?.OpenExternalBrowserAddress(address);return;}AddTab(false,address);if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();}
     private readonly Dictionary<Tab,(nint Context,nint Store)> _privateTabs=[];

@@ -10,7 +10,7 @@ internal sealed class WebsiteAppearanceCheck : IDisposable
     private bool _started;
     internal WebsiteAppearanceCheck()
     {
-        _server.Start();
+        LocalOriginPolicy.StartFixture(_server);
         _ = Serve();
     }
 

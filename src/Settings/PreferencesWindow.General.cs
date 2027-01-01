@@ -2,12 +2,13 @@ using System.Drawing.Drawing2D;
 
 internal sealed partial class PreferencesWindow
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action DefaultBrowserRequested {get;set;}=DefaultBrowserIntegration.OpenSettings;
 
     private void ConfigureGeneralFrame(bool general)
     {
         int Px(int n)=>LogicalToDeviceUnits(n);
-        PaneSize=general?new Size(Px(834),Px(550)):new Size(Px(818),Px(444));
+        PaneSize=general?new Size(Px(834),Px(355)):new Size(Px(818),Px(444));
         _nav.Height=Px(general?58:68);
         _nav.Padding=general?new Padding(Px(72),0,Px(72),Px(8)):new Padding(Px(17),3,Px(17),4);
         _title.Height=Px(general?31:34);
@@ -47,7 +48,6 @@ internal sealed partial class PreferencesWindow
     private void AddGeneralRows()
     {
         int Px(int n)=>LogicalToDeviceUnits(n);
-        GeneralChoice("Scarfari opens with:",["A new window"],0);
         GeneralChoice("New windows open with:",["Start Page","Homepage"],_prefs.HomepageOnLaunch?1:0,i=>_prefs.HomepageOnLaunch=i==1);
         GeneralChoice("New tabs open with:",["Start Page","Homepage"],_prefs.HomepageInTabs?1:0,i=>_prefs.HomepageInTabs=i==1);
         var home=new TextBox { BorderStyle=BorderStyle.FixedSingle,BackColor=Light?Color.White:Color.FromArgb(48,48,48),
@@ -66,18 +66,6 @@ internal sealed partial class PreferencesWindow
         use.Width=Px(145);
         use.Enabled=BrowserPreferences.ValidateHomepage(_currentAddress()) is not null;
         GeneralRow("",use);
-        GeneralChoice("Remove history items:",["When Scarfari closes"],0,top:14);
-        GeneralChoice("Start Page Favorites:",["Favorites"],0);
-        GeneralChoice("File download location:",["Ask for each download"],0,top:14);
-        GeneralChoice("Remove download list items:",["When Scarfari closes"],0);
-        var autoOpen=new Label { Text="Open safe files after downloading (off)",Width=Px(300),
-            Padding=new Padding(Px(20),0,0,0),TextAlign=ContentAlignment.MiddleLeft,AccessibleName="Open safe files after downloading: unavailable" };
-        autoOpen.Paint+=(_,e)=>{
-            var square=new Rectangle(1,(autoOpen.Height-Px(13))/2,Px(13),Px(13));
-            using var pen=new Pen(SystemInformation.HighContrast?SystemColors.GrayText:Light?Color.DimGray:Color.Gray);
-            e.Graphics.DrawRectangle(pen,square);
-        };
-        GeneralRow("",autoOpen,0,21);
         GeneralRow("",new Label { Text="Scarfari never auto-opens downloaded files.", ForeColor=Subtle,Width=Px(306),AutoEllipsis=true },0,20);
         var defaultBrowser=ActionButton("Make Default Browser",()=>{
             try{DefaultBrowserRequested();}
@@ -119,8 +107,8 @@ internal sealed partial class PreferencesWindow
             capture.Save(Path.ChangeExtension(cli[2],".general.png"));
         _prefs.WindowAppearance=former;
         CommitTheme();
-        return choices.Length==7 && choices.All(c=>c.Width==LogicalToDeviceUnits(300) && c.Left==choices[0].Left) &&
-            choices[1].Enabled && choices[2].Enabled && !choices[3].Enabled && !choices[5].Enabled &&
+        return choices.Length==2 && choices.All(c=>c.Width==LogicalToDeviceUnits(300) && c.Left==choices[0].Left) &&
+            choices.All(c=>c.Enabled) &&
             _rows.Controls.OfType<TextBox>().Single().Left==choices[0].Left;
     }
 }

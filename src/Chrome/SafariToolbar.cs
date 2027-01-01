@@ -26,7 +26,6 @@ internal sealed class SafariToolbar : Panel
     internal void ClickMediaForFixture()=>_mediaPip.ClickPointerForSmoke();
     internal void SetMediaAvailable(bool available){
         if(_mediaAvailable==available)return;_mediaAvailable=available;_mediaPip.Visible=available;
-        _search.SetGlyph(_pageAvailable?(available?"media":"page"):"search",_pageAvailable?"Page Menu":"Focus address bar");
         PlaceAddressContents();
     }
     internal Control Back { get; }
@@ -188,7 +187,7 @@ internal sealed class SafariToolbar : Panel
         _search.TabStop = false;
         _reload = new GlyphButton("reload", "Reload page", reload);
         _mediaPip=new GlyphButton("pip","Picture in Picture",()=>PictureInPictureRequested?.Invoke()){TabStop=false,Visible=false};
-        _tips.SetToolTip(_mediaPip,"Picture in Picture");
+        _tips.SetToolTip(_mediaPip,"Picture in Picture · Shift-click for Scarfari player");
         _tips.SetToolTip(_reload, "Reload page");
         _search.TabIndex = 0;
         _address.TabIndex = 1;
@@ -580,7 +579,7 @@ internal sealed class SafariToolbar : Panel
         _right[1].Enabled = shareable;
         if(_pageAvailable!=shareable) {
             _pageAvailable=shareable;
-            _search.SetGlyph(shareable?(_mediaAvailable?"media":"page"):"search",shareable?"Page Menu":"Focus address bar");
+            _search.SetGlyph(shareable?"page":"search",shareable?"Page Menu":"Focus address bar");
             _tips.SetToolTip(_search,_search.AccessibleName);
             PlaceAddressContents();
         }
@@ -963,12 +962,17 @@ internal sealed class SafariToolbar : Panel
         private long _focusStart;
         private double _focusFrom,_focusTarget,_focusVelocity,_focusVelocityFrom;
         internal double FocusPhase {get;private set;}
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal Action? FocusFrame {get;set;}
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal int LabelLeft {get;set;}
         private const double FocusDuration=180;
         private readonly AnimationPulse _focusMotion=new();
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal Func<string?>? IdleMessage { get; set; }
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal Func<bool>? IsEditing { get; set; }
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal int LabelInset { get; set; }
         public void SetProgress(double value)
         {
@@ -1146,7 +1150,9 @@ internal sealed class SafariToolbar : Panel
         private string _glyph;
         private readonly Action _action;
         private readonly bool _pressAction;
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal SafariToolbar? TrafficOwner { get; set; }
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal DialogTrafficState? DialogTraffic {get;set;}
         private bool IsTrafficLight => TrafficOwner is not null || DialogTraffic is not null;
         private AnimationPulse? _downloadPulse;

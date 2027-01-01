@@ -1,6 +1,8 @@
 internal sealed partial class PreferencesWindow
 {
     internal const string CreatorGitHub = "https://github.com/AnovByju";
+    internal const string CreatorSupport = "https://buymeacoffee.com/anov";
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<string>? OpenAboutLink { get; set; }
 
     private void ConfigureAdvancedFrame()
@@ -58,10 +60,18 @@ internal sealed partial class PreferencesWindow
             Width=Px(460),TextAlign=ContentAlignment.MiddleLeft};
         SearchRow("About:",credit,26,14);
         var github=ActionButton("github.com/AnovByju",()=>OpenAboutLink?.Invoke(CreatorGitHub));
-        github.Width=Px(235);
+        github.Size=new Size(Px(205),Px(26));
+        github.Margin=new Padding(0,0,Px(8),0);
         github.AccessibleName="Open Anov Byju's GitHub profile";
         github.Tag="CreatorLink";
-        SearchRow("GitHub:",github,27);
+        var coffee=ActionButton("Buy Me a Coffee",()=>OpenAboutLink?.Invoke(CreatorSupport));
+        coffee.Size=new Size(Px(184),Px(26));
+        coffee.Margin=Padding.Empty;
+        coffee.AccessibleName="Support Anov Byju on Buy Me a Coffee";
+        coffee.Tag="SupportLink";
+        var links=new FlowLayoutPanel {Width=Px(438),Height=Px(27),Margin=Padding.Empty,WrapContents=false};
+        links.Controls.AddRange([github,coffee]);
+        SearchRow("Links:",links,27);
         ColorAdvancedRows();
     }
 
@@ -78,7 +88,8 @@ internal sealed partial class PreferencesWindow
                 actions.BackColor=BackColor;
                 foreach(var button in actions.Controls.OfType<Button>()){
                     button.BackColor=Field;
-                    button.ForeColor=Ink;
+                    button.ForeColor=button.Tag is "CreatorLink" or "SupportLink" ?
+                        (SystemInformation.HighContrast ? SystemColors.HotTrack : Blue) : Ink;
                 }
             }
         }

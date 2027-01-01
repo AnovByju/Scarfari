@@ -18,6 +18,7 @@ internal sealed partial class SafariDownloads : IDisposable
         internal string Name = "Download";
         internal string[] Tags = [];
         internal string? Target, Staging;
+        internal Guid DownloadToken;
         internal long Bytes, Expected;
         internal string? Result;
         internal bool Saved, Overwrite, WasApproved, CancelRequested;

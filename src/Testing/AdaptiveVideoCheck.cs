@@ -36,7 +36,7 @@ internal sealed class AdaptiveVideoCheck : IDisposable
             .Replace("FIT_VIDEO", Environment.GetEnvironmentVariable("SCARFARI_QA_FIT_VIDEO") == "1" ? "true" : "false")
             .Replace("EXPECTED_FPS", fourK ? "60" : "30").Replace("CANVAS_CHECK", Environment.GetEnvironmentVariable("SCARFARI_CHECK_CANVAS") == "1" ? "true" : "false");
         if(Environment.GetEnvironmentVariable("SCARFARI_QA_MUTE_RATE")=="1")_page=_page.Replace("ms.endOfStream();","ms.endOfStream();v.muted=true;v.playbackRate=1.25;").Replace("const audioEnd=audioBuffer.buffered.length","if(!v.muted)throw new Error('initial-mute-lost');v.playbackRate=1;await new Promise(r=>setTimeout(r,250));if(!v.muted)throw new Error('rate-change-mute-lost');v.muted=false;await new Promise(r=>setTimeout(r,250));if(v.muted)throw new Error('could-not-unmute');v.muted=true;await new Promise(r=>setTimeout(r,250));if(!v.muted)throw new Error('could-not-remute');adaptive+=';mute-dom=passed';const audioEnd=audioBuffer.buffered.length");
-        _listener.Start();
+        LocalOriginPolicy.StartFixture(_listener);
         _=Listen();
     }
     internal (string Text, int Exit)? Tick(Tab tab)

@@ -28,9 +28,9 @@ internal static class AddressDrop
             if(data.GetDataPresent(DataFormats.FileDrop,false))return false;
             foreach(string format in Formats) {
                 if(!data.GetDataPresent(format,false))continue;
-                object? value=data.GetData(format,false);
-                string? text=value as string;
-                if(value is MemoryStream bytes && bytes.Length<=16384) {
+                string? text=null;
+                if(!ReadTyped<string>(data,format,out text) &&
+                   ReadTyped<MemoryStream>(data,format,out var bytes) && bytes is not null && bytes.Length<=16384) {
                     byte[] raw=bytes.ToArray();
                     text=(format=="UniformResourceLocatorW" ? Encoding.Unicode : Encoding.UTF8).GetString(raw).TrimEnd('\0');
                 }
@@ -47,5 +47,15 @@ internal static class AddressDrop
             // Malformed/expired OLE data object; do not navigate.
         }
         return false;
+    }
+    // Read only the explicitly allowed primitive/stream representation; never
+    // supply a general runtime type resolver or enable legacy deserialization.
+    private static bool ReadTyped<T>(IDataObject data,string format,out T? value)
+    {
+        try { return data.TryGetData<T>(format,false,out value); }
+        catch(Exception ex) when(ex is COMException or ExternalException or InvalidOperationException or ArgumentException or NotSupportedException) {
+            value=default;
+            return false;
+        }
     }
 }

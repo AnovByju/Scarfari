@@ -15,7 +15,7 @@ internal sealed class SearchCompatibilityCheck : IDisposable
     private int Port => ((IPEndPoint)_server.LocalEndpoint).Port;
     internal SearchCompatibilityCheck()
     {
-        _server.Start();
+        LocalOriginPolicy.StartFixture(_server);
         _ = Serve();
     }
     internal bool Matches(Uri u) => u.Scheme == "http" && u.Host == "127.0.0.1" && u.Port == Port &&

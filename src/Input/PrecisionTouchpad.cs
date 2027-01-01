@@ -460,6 +460,12 @@ internal sealed class PrecisionPinchRecognizer(Action<TouchpadPinchFrame>? emit 
         {
             _distance = distance;
             _maxDrift = Math.Max(_maxDrift, Magnitude(x - _centerX, y - _centerY));
+            // Latch a pan until lift so an uneven release cannot become a pinch.
+            if (_maxDrift > _firstDistance * .055 &&
+                _maxDrift * 2 > Math.Abs(distance - _firstDistance)) {
+                Cancel();
+                return;
+            }
             var progress = Progress();
             if (_delivering || progress > 0)
             {
@@ -493,10 +499,10 @@ internal sealed class PrecisionPinchRecognizer(Action<TouchpadPinchFrame>? emit 
     private float Progress()
     {
         var delta = _distance - _firstDistance;
-        if (Math.Abs(delta) < _maxDrift * 1.4) return 0;
+        if (Math.Abs(delta) < _maxDrift * 2) return 0;
         var travel = (_target == TouchpadOverviewMode.Open ? -delta : delta) / _firstDistance;
         // Leave a small contact noise dead zone, then track the fingers linearly.
-        return (float)Math.Clamp((travel - .035) / .34, 0, 1);
+        return (float)Math.Clamp((travel - .085) / .286, 0, 1);
     }
 
     private void Finish(bool commit)

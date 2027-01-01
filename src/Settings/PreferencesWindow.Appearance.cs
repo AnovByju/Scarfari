@@ -3,7 +3,7 @@ internal sealed partial class PreferencesWindow
     private void ConfigureAppearanceFrame()
     {
         int Px(int n)=>LogicalToDeviceUnits(n);
-        PaneSize=new Size(Px(834),Px(482));
+        PaneSize=new Size(Px(834),Px(435));
         _body.Padding=new Padding(0,Px(16),0,0);
         _rows.ColumnStyles[0].Width=Px(300);
         _rows.ColumnStyles[1].Width=Px(504);
@@ -62,9 +62,6 @@ internal sealed partial class PreferencesWindow
         };
         SearchRow("Window controls:",windowControls,27,5);
 
-        var advanced=ActionButton("Open Appearance Controls...",_openAppearance);
-        advanced.Width=Px(212);
-        SearchRow("",advanced,27,12);
         var hint=new Label {Text="Changes Scarfari's windows, not the websites you visit.",Tag="AppearanceHint",
             Width=Px(430),Font=_status.Font,TextAlign=ContentAlignment.MiddleLeft};
         SearchRow("",hint,19,5);

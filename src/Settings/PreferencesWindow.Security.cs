@@ -24,14 +24,6 @@ internal sealed partial class PreferencesWindow
                 Padding=new Padding(Px(20),0,0,0),ForeColor=Subtle,Tag="SecurityHint"};
             SearchRow("",hint,height);
         }
-        var unsupported=new Label{Text="Fraudulent website warnings unavailable",AccessibleName="Fraudulent website warnings unavailable",
-            Width=Px(455),Padding=new Padding(Px(20),0,0,0),TextAlign=ContentAlignment.MiddleLeft,Tag="SecurityHint"};
-        unsupported.Paint+=(_,e)=>{
-            var d=Px(12);
-            using var pen=new Pen(SystemInformation.HighContrast?SystemColors.GrayText:Subtle);
-            e.Graphics.DrawRectangle(pen,1,(unsupported.Height-d)/2,d,d);
-        };
-        SearchRow("Fraudulent sites:",unsupported,25);
         Hint("This WebKit build does not include a phishing reputation service.");
         Option("Web content:","Enable JavaScript",_prefs.JavaScriptEnabled,b=>_prefs.JavaScriptEnabled=b,3);
         Option("Non-secure connections:","Warn before opening websites over HTTP",_prefs.WarnOnHttp,b=>_prefs.WarnOnHttp=b,6);

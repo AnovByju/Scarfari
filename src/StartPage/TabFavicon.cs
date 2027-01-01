@@ -177,9 +177,6 @@ internal sealed partial class Browser
                 tab.FaviconOrigin!=origin || TabFavicon.Origin(Kit.ReadUrl(page))!=origin || HasPrivateTab(tab)){
                 bitmap.Dispose();return;
             }
-            if(_home.RememberSuggestionIcon(origin,bitmap)){
-                _overviewHomePreview?.Dispose();_overviewHomePreview=null;
-            }
             tab.Strip.SetFavicon(bitmap);
         });
     }

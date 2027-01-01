@@ -8,7 +8,7 @@ foreach ($file in $required) {
         throw "Missing $file. Stage the pinned WebKit Windows runtime (ENGINE.md)."
     }
 }
-$out = Join-Path $root 'bin\Release\net8.0-windows'
+$out = Join-Path $root 'bin\Release\net10.0-windows'
 dotnet build (Join-Path $root 'Scarfari.csproj') -c Release --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Scarfari build failed.' }
 Get-ChildItem -LiteralPath $engine -File | Copy-Item -Destination $out -Force

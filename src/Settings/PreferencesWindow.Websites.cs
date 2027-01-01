@@ -1,6 +1,8 @@
 internal sealed partial class PreferencesWindow
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<string>? WebsiteRulesAddress {get;set;}
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<string>? ReadAdGuardStatus {get;set;}
     internal Action? RefreshAdGuardStatus {get;private set;}
     private sealed record WebsiteCategory(string Name,string Icon,Color Color);

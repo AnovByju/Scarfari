@@ -42,7 +42,9 @@ internal sealed class Sidechick : Panel
     internal nint RowHandleForFixture(Tab tab) => _tabRows.TryGetValue(tab,out var row) ? row.Handle : 0;
     internal int SidebarWidth => LogicalToDeviceUnits(256);
     internal Panel Header { get; }
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<Graphics>? HeaderControlsPaint {get;set;}
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Rectangle HeaderControlsBounds {get;set;}
     internal ChromePalette Palette => _palette;
     private Bitmap? _glass;

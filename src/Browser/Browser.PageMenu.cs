@@ -58,7 +58,6 @@ internal sealed partial class Browser
         save.DropDownItems.Add("Add Bookmark",null,(_,_)=>{if(tab==_active)HandleBrowserKey(Keys.Control|Keys.D);});
         save.DropDownItems.Add("Add to Reading List",null,(_,_)=>{if(tab==_active)SaveReadingTab(tab);});
         menu.Items.Add(save);
-        if(MediaAvailable(tab)||MediaOpen(tab))menu.Items.Add(MediaOpen(tab)?"Return to website player":"Use Scarfari video player",null,(_,_)=>ToggleCustomMediaPlayer(tab));
         menu.Items.Add("Copy Link",null,(_,_)=>{if(tab==_active)CopyPageLink();}).Enabled=web;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Website Settings...",null,(_,_)=>{if(tab==_active && !HasPrivateTab(tab)){OpenSettings();_settingsWindow?.SelectCategory("Websites");}}).Enabled=web && !HasPrivateTab(tab);

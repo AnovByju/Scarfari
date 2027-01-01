@@ -802,6 +802,7 @@ internal sealed partial class SafariTabOverview : Panel
 
     internal sealed class OverviewSearchInput : TextBox
     {
+        [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal Func<Color>? CueInk { get; set; }
         protected override void WndProc(ref Message m)
         {

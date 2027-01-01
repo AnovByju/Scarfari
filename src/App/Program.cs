@@ -8,11 +8,18 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
+#if SCARFARI_PRODUCTION
+        // Reject diagnostic commands before resolving report paths, loading the
+        // native engine, or touching any profile. Production never trusts fixture flags.
+        if (!ReleaseStartupPolicy.Accepts(args)) return 2;
+        ReleaseStartupPolicy.Configure(AppContext.BaseDirectory);
+#endif
         string? result = args.Length == 2 && args[0] is "--smoke" or "--search-check" or "--perf-check" or "--blank-check" or "--video-check" or "--youtube-check" or "--website-dark-check" or "--public-video-check" or "--direct-url-check" or "--sidebar-motion-check" or "--start-input-check" or "--settings-check" or "--search-popup-check" or "--crash-log-check" or "--wallpaper-resize-check" or "--dark-glass-check" or "--overview-style-check" or "--navigation-check" or "--tahoe-chrome-check" or "--renderer-recovery-check" or "--preview-session-check" or "--input-panel-check" or "--save-sheet-check" or "--download-feedback-check" ? Path.GetFullPath(args[1]) : null;
         IsAutomatedFixture = result is not null;
         bool installed=false;
         var phase = CrashDiagnostics.Area.Startup;
         try {
+            if (result is not null) ScarfariProfiles.BeginAutomatedFixture(result);
             if (args.Length == 2 && args[0] == "--edge-video-check") {
                 File.WriteAllText(Path.GetFullPath(args[1]), "Retired comparison fixture. Use --youtube-check to test native WebKit.");
                 return 2;
@@ -37,6 +44,9 @@ internal static class Program
             if (args.FirstOrDefault() == "--save-sheet-check" && result is not null) return SaveDownloadSheet.RunFixture(result) ? 0 : 1;
             if (args.FirstOrDefault() == "--download-feedback-check" && result is not null) return SafariDownloads.CheckFeedbackForFixture(result) ? 0 : 1;
             Kit.Initialize();
+            LocalOriginPolicy.Initialize();
+            NetworkProfileStorage.Initialize(result is not null ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(result))).Substring(0,32).ToLowerInvariant() : ScarfariProfiles.Current.Id);
+            SandboxMedia.Prepare();
             var dashboard = Browser.DashboardAddress(args);
             var direct = args.Length == 1 && Uri.TryCreate(args[0],UriKind.Absolute,out var uri) &&
                 uri.Scheme is "http" or "https" && uri.Host.Length > 0 && uri.UserInfo.Length == 0 ? uri.AbsoluteUri : null;
@@ -211,7 +221,10 @@ internal sealed partial class Browser : Form, IMessageFilter
             () => {MoveHistory(false);FocusPage();}, () => {MoveHistory(true);FocusPage();},
             () => {ReloadOrStop();FocusPage();}, AddUserTab, ToggleOverview, CopyPageLink, ToggleFullscreen, MinimizeWindow, anchor => { _suggestions.Dismiss(); _downloads?.Toggle(anchor); });
         _toolbar.PageMenuRequested+=ShowPageMenu;
-        _toolbar.PictureInPictureRequested+=ToggleMediaPictureInPicture;
+        _toolbar.PictureInPictureRequested+=()=>{
+            if(ModifierKeys==Keys.Shift && _active is {} tab)ToggleCustomMediaPlayer(tab);
+            else ToggleMediaPictureInPicture();
+        };
         _toolbar.AddressDropped+=address=>{if(_active is {} tab){_suggestions.Dismiss();NavigateTab(tab,address);FocusPage();}};
         _toolbar.SidebarMenuRequested+=anchor=>_sidebar.OpenToolbarActions(anchor);
         _toolbar.Dock = DockStyle.None;
@@ -787,7 +800,6 @@ internal sealed partial class Browser : Form, IMessageFilter
             }
         } finally { ResumeLayout(false); }
         if (!moving) { FinishSidebar(); return; }
-        _sidebarFirstTick=_sidebarBegan=GlassMotion.Now;
         _sidebarDeliveredMs=0;
         // Opt-in DirectComposition slide runs on the DWM compositor thread
         // (144/120/60 Hz) with zero per-frame WinForms child-HWND WM_PAINTs.
@@ -817,13 +829,15 @@ internal sealed partial class Browser : Form, IMessageFilter
                 useDComp=false;
             }
         }
-        _sidebarMotion.Start();
         if(!useDComp){
             _startingSidebarLayout=true;
             try { PerformLayout(); }
             finally { _startingSidebarLayout=false; }
             PresentSidebarPaint();
         }
+        // Exclude setup and snapshot work from the animation clock.
+        _sidebarFirstTick=_sidebarBegan=GlassMotion.Now;
+        _sidebarMotion.Start();
     }
 
     private void AdvanceSidebar()
@@ -931,6 +945,7 @@ internal sealed partial class Browser : Form, IMessageFilter
             ForgetPrecisionOverviewGesture();
         }
         if (!show && !_showOverview) return;
+        if(_sidebarMotion.Enabled)FinishSidebar();
         if(show){CloseReaderView();ClosePageFind();}
         _suggestions.Dismiss();
         bool opening=show && !_showOverview;
@@ -958,6 +973,7 @@ internal sealed partial class Browser : Form, IMessageFilter
                 if (restoreStart) WindowChrome.PaintStartFrame(_home.Handle);
                 _overview.ClearEntries();
                 QueueViewportRepaint();
+                if(_smoke is null && !_address.Focused && WindowChrome.IsForeground(Handle))FocusPage();
             }
             if (_overviewClosing) _overview.DismissAnimated(Done,overviewDestination ?? _active); else Done();
             return;
@@ -1027,7 +1043,7 @@ internal sealed partial class Browser : Form, IMessageFilter
         if(_showOverview && _active==tab && _items.Count>1 && index>=0) {
             ForgetSharpOverview(tab);
             _active=_items[index==0 ? 1 : index-1];
-            if (_active.RestoreAddress is { } restore) _active.BeginVisitFromStart(restore);
+            if (_active.RestoreAddress is { } restore) _active.ResumeDeferredPage(restore);
             _tabs.SelectItem(_active.Strip);
             RefreshAddress();
         }
@@ -1048,7 +1064,7 @@ internal sealed partial class Browser : Form, IMessageFilter
     {
         if(_settingsWindow is { IsDisposed:false } current) { current.Activate(); return; }
         var window=new PreferencesWindow(_preferences,ApplyPreferences,
-            () => _settingsCheck ? "https://example.test/" : DisplayedAddress(_active),OpenAppearanceControls);
+            () => _settingsCheck ? "https://example.test/" : DisplayedAddress(_active));
         window.WebsiteRulesAddress=()=>_settingsCheck?"https://example.test/":HasPrivateTab(_active)?"":DisplayedAddress(_active);
         window.ClearPrivacyWebsiteData=ClearPrivacyWebsiteDataAsync;
         window.PrivacyTrackingApplied=PrivacyTrackingApplied;
@@ -1298,12 +1314,12 @@ internal sealed partial class Browser : Form, IMessageFilter
     {
         // Showing the second tab resizes the outgoing WebKit backing store.
         // Take its last painted frame while the old viewport is still intact.
+        if(_sidebarMotion.Enabled)FinishSidebar();
         KeepOutgoingHoverPreview(tab);
         if(_active!=tab){ForgetSharpOverview();ClearHistorySwipe();ClearHistoryImages();++_gestureHistoryRevision;}
         _tabs.Visible = (!_fullscreen || _fullscreenChromeVisible) && !_showOverview && !_overviewClosing && ShowTabStrip;
-        if (tab.RestoreAddress is { } url) tab.BeginVisitFromStart(url);
+        if (tab.RestoreAddress is { } url) tab.ResumeDeferredPage(url);
         if (_websiteFullscreen is { } owner && owner!=tab) owner.RequestWebsiteFullscreenExit();
-        if (_showOverview) SetOverview(false,overviewDestination:tab);
         if (_active != tab) {
             CloseReaderView();
             ClosePageFind();
@@ -1315,6 +1331,7 @@ internal sealed partial class Browser : Form, IMessageFilter
         if(_active!=tab)CancelSmartWork(resetWarm:true);
         _active = tab;
         ApplyProfileFavoriteSource();
+        if (_showOverview) SetOverview(false,overviewDestination:tab);
         _previewCaptureAfter = Environment.TickCount64 + 1200;
         _address.PlaceholderText=HasPrivateTab(tab)?"Private search or address":"Search or enter website name";
         _tabs.SelectItem(tab.Strip);
@@ -1514,7 +1531,13 @@ internal sealed partial class Browser : Form, IMessageFilter
         string input=_address.Text;
         string url=_preferences.QuickWebsiteSearch && SmartSearchFeatures.TrySite(input,_preferences.SearchWebsiteMask,out var site)
             ? site!.Target : ResolveInput(input,_preferences.SearchEngineFor(HasPrivateTab(_active)));
-        if (url.Length != 0) NavigateTab(_active, url);
+        if (url.Length != 0) {
+            if (!LocalOriginPolicy.Request(url, origin =>
+                MessageBox.Show(this, $"Allow Scarfari to connect to {origin} until the browser exits? Other open pages may also request this local service.",
+                    "Local connection", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes))
+                return;
+            NavigateTab(_active, url);
+        }
         else if (!_active.ShowsSharedStart) {
             _active.ShowStart();
             UpdatePagePresentation();
@@ -1729,7 +1752,7 @@ internal sealed partial class Browser : Form, IMessageFilter
             if(_settingsWindow is not { Visible:true } settings || !settings.CheckNavigationAndValues()) {
                 FinishSmoke("FAIL: Settings entry, categories or preferences",1); return;
             }
-            settings.ClickAppearanceControlsForCheck();
+            OpenAppearanceControls();
             if(_appearanceControls is not { Visible:true } tuner) {FinishSmoke("FAIL: Appearance controls did not open",1);return;}
             var original=_preferences.Look;
             tuner.ChoosePresetForCheck(4);
@@ -1870,7 +1893,7 @@ internal sealed partial class Browser : Form, IMessageFilter
                 continue;
             }
             if (tab.RendererStopped) continue;
-            if (tab==_active) tab.RefreshDarkAppearance();
+            if (tab==_active) { tab.RefreshDarkAppearance(); tab.RestoreSleepPosition(); }
             var title = tab.ShowsSharedStart ? StartTitle(tab) : Kit.ConsumeString(Kit.WKPageCopyTitle(tab.Page));
             if(HasPrivateTab(tab) && !tab.ShowsSharedStart && title.Length>0) title="Private · "+title;
             if (title.Length > 180) title = title[..180];
@@ -2368,6 +2391,7 @@ internal sealed partial class Browser : Form, IMessageFilter
 
 internal sealed class StartViewport : Panel
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<Graphics,bool>? PaintStart { get; set; }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -2490,6 +2514,7 @@ internal sealed partial class Tab : IDisposable
     {
         if(MediaDetached){_presented=presented;return;}
         if (_presented == presented) return;
+        if(presented){PageMediaPresentation.Cancel(SleepProbe);SleepProbe=0;NextSleepProbe=0;}
         _presented = presented;
         if (IsFreshStart) return;
         if (presented) {
@@ -2655,6 +2680,7 @@ internal sealed partial class Tab : IDisposable
     }
     private void ReleaseView()
     {
+        PageMediaPresentation.Cancel(SleepProbe);SleepProbe=0;SleepPosition=null;
         var returnMedia=BeforeMediaViewRelease;BeforeMediaViewRelease=null;returnMedia?.Invoke();
         if (View == IntPtr.Zero) return;
         DetachWebsiteFullscreenReceiver();

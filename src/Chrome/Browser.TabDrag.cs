@@ -1,5 +1,6 @@
 internal sealed partial class Browser
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool OpenEmptyForTabTransfer {get;set;}
 
     private Tab? FindStripTab(SafariTabStrip.TabItem strip)=>_items.FirstOrDefault(t=>t.Strip==strip);

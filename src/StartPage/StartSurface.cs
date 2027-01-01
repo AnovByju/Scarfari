@@ -65,7 +65,7 @@ internal sealed partial class StartSurface : Panel
         Invalidate();
     }
 
-    private readonly record struct FavoriteGrid(int Columns,int Width,int Left,int Top,int Row,int Side,int Limit,int Grid,int PrivacyTop,int ViewedTop,int SuggestionsTop,int RecentTop,int ReadingTop)
+    private readonly record struct FavoriteGrid(int Columns,int Width,int Left,int Top,int Row,int Side,int Limit,int Grid,int PrivacyTop,int ViewedTop,int RecentTop,int ReadingTop)
     {
         internal Rectangle Slot(int index,int firstRowOffset)
         {
@@ -90,19 +90,18 @@ internal sealed partial class StartSurface : Panel
         int top=Px(small?44:68);
         int limit=Math.Max(0,top+grid+privacyExtent+recentExtent+Px(44)-Height);
         int origin=top-Math.Min(_offset,limit);
-        int favoriteTop=origin,privacyTop=origin,viewedTop=origin,suggestionsTop=origin,recentTop=origin,readingTop=origin;
+        int favoriteTop=origin,privacyTop=origin,viewedTop=origin,recentTop=origin,readingTop=origin;
         int y=origin;
         foreach(var section in _sectionOrder){
             switch(section){
                 case Section.Favorites:favoriteTop=y;y+=grid;break;
                 case Section.Privacy:privacyTop=y;y+=privacyExtent;break;
                 case Section.Viewed:viewedTop=y;y+=ViewedExtent;break;
-                case Section.Suggestions:suggestionsTop=y;y+=SuggestionExtent;break;
                 case Section.Recent:recentTop=y;y+=RecentExtent;break;
                 case Section.Reading:readingTop=y;y+=ReadingExtent;break;
             }
         }
-        return new(cols,gridWidth,(width-gridWidth)/2,favoriteTop,row,side,limit,grid,privacyTop,viewedTop,suggestionsTop,recentTop,readingTop);
+        return new(cols,gridWidth,(width-gridWidth)/2,favoriteTop,row,side,limit,grid,privacyTop,viewedTop,recentTop,readingTop);
     }
 
     private static int SlideBetween(int a,int b,double t)=>(int)Math.Round(a+(b-a)*t);
@@ -230,7 +229,7 @@ internal sealed partial class StartSurface : Panel
 
     private string SectionOptionsFile => Path.Combine(BrowserPreferences.DataFolder,"Appearance","StartPageSections.txt");
     private static int NormalizeSectionOptions(int flags)=>flags is >=0 and <=1023
-        ? (flags==7?DefaultSectionOptions:flags<=15?flags|16|32|64|256|512:(flags&512)==0?flags|256|512:flags)
+        ? (flags==7?DefaultSectionOptions:flags<=15?flags|32|64|256|512:(flags&512)==0?flags|256|512:flags&~16)
         : DefaultSectionOptions;
     private static (int Flags,Section[] Order) ReadSectionOptions(string path)
     {
@@ -239,7 +238,7 @@ internal sealed partial class StartSurface : Panel
             int flags=lines.Length>0 && int.TryParse(lines[0],out int raw)?NormalizeSectionOptions(raw):DefaultSectionOptions;
             var fallback=LegacyOrder((flags&8)!=0);
             if(lines.Length<2)return(flags,fallback);
-            var parts=lines[1].Split(',');
+            var parts=lines[1].Split(',').Where(name=>name!="Suggestions").ToArray();
             var known=Enum.GetValues<Section>();
             if(parts.Length!=known.Length)return(flags,fallback);
             var order=new Section[known.Length];
@@ -257,7 +256,7 @@ internal sealed partial class StartSurface : Panel
     }
     private int CurrentSectionOptions => (_favorites.Checked?1:0) | (_background.Checked?2:0) |
         (_privacy.Checked?4:0) | (Array.IndexOf(_sectionOrder,Section.Privacy)<Array.IndexOf(_sectionOrder,Section.Favorites)?8:0) |
-        (_showSuggestions.Checked?16:0) | (_showRecentlyClosed.Checked?32:0) | (_showReading.Checked?64:0) | 128 | (_showViewed.Checked?256:0) | 512;
+        (_showRecentlyClosed.Checked?32:0) | (_showReading.Checked?64:0) | 128 | (_showViewed.Checked?256:0) | 512;
     private void SaveSectionOptions()
     {
         if (_saveCustomChoice) WriteSectionOptions(SectionOptionsFile,CurrentSectionOptions,_sectionOrder);
@@ -268,11 +267,10 @@ internal sealed partial class StartSurface : Panel
         _sectionOrder=order;
         _favorites.Checked=(flags&1)!=0;
         _privacy.Checked=(flags&4)!=0;
-        _showSuggestions.Checked=(flags&16)!=0;
         _showRecentlyClosed.Checked=(flags&32)!=0;
         _showReading.Checked=(flags&64)!=0;
         _showViewed.Checked=(flags&256)!=0;
-        if(StartWallpaper.RestoreWallpaperChoice() is { } saved) SetAppearance(saved);
+        SetAppearance(StartWallpaper.RestoreWallpaperChoice() ?? HomeAppearance.Pastel);
         if ((flags&2)==0) SetAppearance(HomeAppearance.Dark);
         _saveCustomChoice=true;
         Relayout();
@@ -929,7 +927,7 @@ internal sealed partial class StartSurface : Panel
             _privacyMore.SetBounds(contentX+Px(38),_privacyCard.Bottom-Px(46),Math.Min(Px(125),contentW),Px(30));
             _privacyMore.Visible=_privacy.Checked && _privacyMore.Bounds.IntersectsWith(ClientRectangle);
             PlaceViewedCards(contentX,contentW,grid.ViewedTop);
-            PlaceExtraCards(contentX,contentW,grid.SuggestionsTop,grid.RecentTop,grid.ReadingTop);
+            PlaceExtraCards(contentX,contentW,grid.RecentTop,grid.ReadingTop);
             _clearRecent.SetBounds(contentX+Math.Max(0,contentW-Px(71)),_recentTop-Px(4),Px(70),Px(29));
             _clearRecent.Visible=_showRecentlyClosed.Checked && _recentPages.Length>0 && _clearRecent.Bounds.IntersectsWith(ClientRectangle);
             for(int i=0;i<_recentButtons.Length;i++){
@@ -941,7 +939,7 @@ internal sealed partial class StartSurface : Panel
             if (!Editing) return;
             bool gallery=_background.Checked;
             bool showError=gallery && _wallpaperStatus.Text.Length>0;
-            int fullHeight=Px(showError?304:gallery?273:209);
+            int fullHeight=Px(showError?279:gallery?248:184);
             int w=Math.Max(1,Math.Min(Px(284),Width-Px(20)));
             int h=Math.Max(1,Math.Min(fullHeight,_edit.Top-Px(10)));
             _editorLayoutBounds=new Rectangle(_edit.Right-w,Math.Max(0,_edit.Top-h-Px(7)),w,h);
@@ -960,12 +958,12 @@ internal sealed partial class StartSurface : Panel
                 handle.SetBounds(x+inner-grip,rowY,grip,Px(25));
                 toggle.TabIndex=i*2+1;handle.TabIndex=i*2+2;
             }
-            _background.TabIndex=13;
-            _background.SetBounds(x,y+Px(179),inner,Px(24));
+            _background.TabIndex=11;
+            _background.SetBounds(x,y+Px(154),inner,Px(24));
             int nav=Px(17);
             int slot=Math.Max(1,(inner-2*nav)/VisibleSwatches);
-            _wallpaperPrevious.SetBounds(x,y+Px(205),nav,Px(43));
-            _wallpaperNext.SetBounds(x+inner-nav,y+Px(205),nav,Px(43));
+            _wallpaperPrevious.SetBounds(x,y+Px(180),nav,Px(43));
+            _wallpaperNext.SetBounds(x+inner-nav,y+Px(180),nav,Px(43));
             _wallpaperPrevious.Visible=_wallpaperNext.Visible=gallery;
             _wallpaperPrevious.Enabled=_wallpaperIndex>0;
             _wallpaperNext.Enabled=_wallpaperIndex+VisibleSwatches<_papers.Length+1;
@@ -973,12 +971,12 @@ internal sealed partial class StartSurface : Panel
                 var tile=i==0?_custom:_papers[i-1];
                 int index=i-_wallpaperIndex;
                 tile.Visible=gallery && index>=0 && index<VisibleSwatches;
-                if(tile.Visible)tile.SetBounds(x+nav+index*slot,y+Px(205),Math.Max(1,slot-Px(4)),Px(43));
+                if(tile.Visible)tile.SetBounds(x+nav+index*slot,y+Px(180),Math.Max(1,slot-Px(4)),Px(43));
             }
             _wallpaperStatus.Visible=showError;
             _galleryScrollbar.Visible=gallery && GalleryMaximum>0;
-            _galleryScrollbar.SetBounds(x+nav,y+Px(249),Math.Max(1,inner-2*nav-Px(4)),Px(15));
-            _wallpaperStatus.SetBounds(x,y+Px(264),inner,Px(31));
+            _galleryScrollbar.SetBounds(x+nav,y+Px(224),Math.Max(1,inner-2*nav-Px(4)),Px(15));
+            _wallpaperStatus.SetBounds(x,y+Px(239),inner,Px(31));
         } finally { _placing = false; }
     }
 
@@ -1500,13 +1498,13 @@ internal sealed partial class StartSurface : Panel
         var fixture=Path.Combine(Path.GetTempPath(),"Scarfari-StartPage-"+Guid.NewGuid().ToString("N")+".txt");
         int Top(Section section)=>section switch{
             Section.Favorites=>_top,Section.Privacy=>_privacyTop,Section.Viewed=>_viewedTop,
-            Section.Suggestions=>_suggestionsTop,Section.Recent=>_recentTop,Section.Reading=>_readingTop,_=>-1
+            Section.Recent=>_recentTop,Section.Reading=>_readingTop,_=>-1
         };
         bool Positions(){
             var grid=GetFavoriteGrid(Width);
             int Extent(Section section)=>section switch{
                 Section.Favorites=>grid.Grid,Section.Privacy=>_privacy.Checked?Px(340):0,
-                Section.Viewed=>ViewedExtent,Section.Suggestions=>SuggestionExtent,Section.Recent=>RecentExtent,Section.Reading=>ReadingExtent,_=>0
+                Section.Viewed=>ViewedExtent,Section.Recent=>RecentExtent,Section.Reading=>ReadingExtent,_=>0
             };
             for(int i=0;i<_sectionOrder.Length;i++){
                 var section=_sectionOrder[i];
@@ -1520,13 +1518,13 @@ internal sealed partial class StartSurface : Panel
         try{
             foreach(var section in initial)SectionToggle(section).Checked=true;
             SetViewedSites([new ViewedSite("example.test","https://example.test/",DateTimeOffset.UtcNow,1,null)]);
-            if(_sectionGrips.Count!=6 || !Positions())return false;
+            if(_sectionGrips.Count!=initial.Length || !Positions())return false;
             // Each real grip moves its associated whole row. Cycling through
             // every row also tests the last row's wrap to the first slot.
             foreach(var section in initial){
                 int before=Array.IndexOf(_sectionOrder,section);
                 _sectionGrips[section].PerformClick();
-                if(Array.IndexOf(_sectionOrder,section)!=(before+1)%6 || !Positions())return false;
+                if(Array.IndexOf(_sectionOrder,section)!=(before+1)%initial.Length || !Positions())return false;
             }
             // Start on the first row and drag across the entire list, using
             // synthetic HWND mouse messages; the real cursor never moves.
@@ -1537,12 +1535,12 @@ internal sealed partial class StartSurface : Panel
                 WindowChrome.SendPointerMessage(grip.Handle,message,buttons,pt);
             }
             Send(0x0201,1,start);
-            var finish=new Point(start.X,start.Y+Px(125));
+            var finish=new Point(start.X,start.Y+Px(100));
             Send(0x0200,1,finish);
             Send(0x0202,0,finish);
             if(_sectionOrder[^1]!=moving || !Positions())return false;
             grip.Step?.Invoke(-1);
-            if(_sectionOrder[4]!=moving || !Positions())return false;
+            if(_sectionOrder[^2]!=moving || !Positions())return false;
             // Hidden content contributes no height; it still has an editor grip.
             SectionToggle(moving).Checked=false;
             _sectionGrips[moving].PerformClick();
@@ -1567,7 +1565,6 @@ internal sealed partial class StartSurface : Panel
             _sectionOrder=initial;
             _favorites.Checked=(flags&1)!=0;
             _privacy.Checked=(flags&4)!=0;
-            _showSuggestions.Checked=(flags&16)!=0;
             _showRecentlyClosed.Checked=(flags&32)!=0;
             _showReading.Checked=(flags&64)!=0;
             _showViewed.Checked=(flags&256)!=0;
@@ -1651,7 +1648,6 @@ internal sealed partial class StartSurface : Panel
     protected override void Dispose(bool disposing)
     {
         if (disposing) {
-            ClearSuggestionIcons();
             DisposeEditorMotion();
             _startTexture?.Dispose();
             _wallpaperTooltips.Dispose();

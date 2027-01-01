@@ -52,7 +52,7 @@ internal sealed partial class Browser
                 if(!HasPaintedViewport(blank)){Done("FAIL: sparse top-edge content rejected",1);return;}
             }
             _overviewPreviewListener=new TcpListener(IPAddress.Loopback,0);
-            _overviewPreviewListener.Start();
+            LocalOriginPolicy.StartFixture(_overviewPreviewListener);
             _=ServePreviewFixture(_overviewPreviewListener);
             _overviewPreviewDeadline=Environment.TickCount64+18000;
             if(Environment.GetEnvironmentVariable("SCARFARI_QA_LIVE_TAB_TRANSFER")=="2"){

@@ -5,6 +5,7 @@ internal sealed partial class StartSurface
     private TextBox? _renamingFavorite;
     internal event Action<string,string>? FavoriteRenamed;
     internal event Action<string,string>? FavoriteMoved;
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool AllowEditFavorites {get;set;}=true;
 
     internal void BeginFavoriteRename(Button tile,string address)

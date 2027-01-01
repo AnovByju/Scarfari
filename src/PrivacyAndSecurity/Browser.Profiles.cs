@@ -17,6 +17,16 @@ internal static class ScarfariProfiles
     private static string? _fixtureBase;
     internal static string BaseFolder=>_fixtureBase??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         Environment.GetEnvironmentVariable("SCARFARI_ISOLATED_PREVIEW")=="1"?"Scarfari Preview":"Scarfari");
+    internal static void BeginAutomatedFixture(string report)
+    {
+        if(!Program.IsAutomatedFixture)throw new InvalidOperationException("Fixture storage is restricted to automated tests.");
+        string parent=Path.GetDirectoryName(Path.GetFullPath(report))??throw new IOException("Missing fixture directory.");
+        string folder=Path.Combine(parent,"Scarfari Fixture Profile");
+        if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("Fixture profile must be fresh.");
+        Directory.CreateDirectory(folder);
+        if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)throw new IOException("Fixture profile redirected.");
+        _fixtureBase=folder;
+    }
     internal static string DataFolder=>ProfileFolder(Current.Id);
     private static string Registry=>Path.Combine(BaseFolder,"browser-profiles.json");
     private static string Root=>Path.Combine(BaseFolder,"Browser Profiles");
@@ -154,6 +164,7 @@ internal static class ScarfariProfiles
         if(Environment.GetCommandLineArgs().Skip(1).FirstOrDefault()!="--settings-check")return true;
         string basePath=Path.Combine(Path.GetTempPath(),"Scarfari Profile Model Fixture",Guid.NewGuid().ToString("N"));
         var former=Current;
+        var formerFixtureBase=_fixtureBase;
         try{
             _fixtureBase=basePath;Current=Personal;
             var personal=new BrowserPreferences{SearchEngine="Google"};personal.Save();
@@ -183,10 +194,10 @@ internal static class ScarfariProfiles
             if(BrowserPreferences.Load().SearchEngine!="Google")return false;
             Archive(work.Id);
             return List().Count==2 && File.Exists(Path.Combine(ProfileFolder(work.Id),"preferences.json")) &&
-                File.Exists(Path.Combine(ProfileFolder(work.Id),"saved-pages.json")) && Directory.Exists(Path.Combine(ProfileFolder(work.Id),"WebKit Site Profile","Data"));
+                File.Exists(Path.Combine(ProfileFolder(work.Id),"saved-pages.json")) && NetworkProfileStorage.FixtureHasStore(Path.Combine(ProfileFolder(work.Id),"WebKit Site Profile"));
         } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException){
             return false;
-        } finally {Current=former;_fixtureBase=null;}
+        } finally {Current=former;_fixtureBase=formerFixtureBase;}
     }
 }
 

@@ -16,7 +16,6 @@ internal sealed partial class PreferencesWindow : Form
     private readonly BrowserPreferences _prefs;
     private readonly Action _changed;
     private readonly Func<string> _currentAddress;
-    private readonly Action _openAppearance;
     private readonly TableLayoutPanel _nav=new() { ColumnCount=Categories.Length, RowCount=1, Dock=DockStyle.Top, Height=68, Padding=new(17,3,17,4) };
     private readonly List<Button> _buttons=[];
     private readonly Label _title=new() { Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleCenter };
@@ -27,9 +26,9 @@ internal sealed partial class PreferencesWindow : Form
     };
     internal string Category {get;private set;}="General";
 
-    internal PreferencesWindow(BrowserPreferences prefs,Action changed,Func<string> currentAddress,Action openAppearance)
+    internal PreferencesWindow(BrowserPreferences prefs,Action changed,Func<string> currentAddress)
     {
-        _prefs=prefs; _changed=changed; _currentAddress=currentAddress; _openAppearance=openAppearance;
+        _prefs=prefs; _changed=changed; _currentAddress=currentAddress;
         Text="Scarfari Settings";
         AccessibleName=Text;
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -129,33 +128,32 @@ internal sealed partial class PreferencesWindow : Form
         path.CloseFigure(); return path;
     }
 
-    internal void ClickAppearanceControlsForCheck(){SelectCategory("Appearance");_rows.Controls.OfType<Button>().Single().PerformClick();}
     internal void RefreshAppearanceControls(){RefreshTheme();if(Category=="Appearance") SelectCategory(Category);}
-    private static readonly bool SettingsFixture=Environment.GetCommandLineArgs().Skip(1).FirstOrDefault()=="--settings-check";
-    // Lay out the incoming pane at its final size without moving the native window.
-    private Size? _layoutSize;
-    private Size PaneSize {
-        get=>_layoutSize ?? ClientSize;
-        set { if(_layoutSize.HasValue)_layoutSize=value; else ClientSize=value; }
-    }
-    public override Rectangle DisplayRectangle=>_layoutSize is Size size
-        ? new Rectangle(Point.Empty,size) : base.DisplayRectangle;
-
+    private Size PaneSize { get=>ClientSize; set=>ClientSize=value; }
     private void OpenSettingsTab(string page)
     {
-        if(SettingsFixture){SelectCategory(page);return;}
-        if(page==Category && ThemeCrossfade.PaneActive(_body))return;
-        if(page==Category){SelectCategory(page);return;}
-        ThemeCrossfade.ChangeSettingsPane(this,_body,()=>{
-            _layoutSize=ClientSize;
-            try {
-                SelectCategory(page);
-                PerformLayout();_body.PerformLayout();_rows.PerformLayout();
-                return PaneSize;
-            } finally { _layoutSize=null; }
-        });
+        if(page!=Category)SelectCategory(page);
     }
     internal void SelectCategory(string page)
+    {
+        bool repaint=Visible && IsHandleCreated;
+        if(repaint)SendMessage(Handle,0x000B,0,0);
+        SuspendLayout();
+        _body.SuspendLayout();
+        try { BuildPane(page); }
+        finally {
+            try {
+                _body.ResumeLayout(false);
+                ResumeLayout(true);
+                _body.PerformLayout();
+                _body.AutoScrollPosition=Point.Empty;
+            } finally {
+                if(repaint && IsHandleCreated)SendMessage(Handle,0x000B,1,0);
+                Invalidate(true);
+            }
+        }
+    }
+    private void BuildPane(string page)
     {
         CommitTint();
         Category=page; _title.Text=page; _status.Text="";
@@ -275,6 +273,7 @@ internal sealed partial class PreferencesWindow : Form
         }
         if(!CheckTabsLayout() || !CheckSecurityLayout()) return false;
         SelectCategory("Appearance");
+        if(_rows.Controls.OfType<Button>().Any(b=>b.Text.StartsWith("Open Appearance")))return false;
         if(!CheckCompactPane(".appearance.png"))return false;
         if(_rows.Controls.OfType<AppearanceModeCards>().SingleOrDefault() is not { } appearance ||
             _rows.Controls.OfType<TintPreview>().SingleOrDefault() is not { } preview ||
@@ -299,13 +298,17 @@ internal sealed partial class PreferencesWindow : Form
         if(!CheckSearchLayout() || !CheckWebsitesLayout()) return false;
         SelectCategory("Advanced");
         if(!CheckCompactPane(".advanced.png"))return false;
+        var aboutButtons=_rows.Controls.OfType<FlowLayoutPanel>().SelectMany(p=>p.Controls.OfType<Button>()).ToArray();
         if(!_rows.Controls.OfType<Label>().Any(c=>c.Text=="Created by Anov Byju, with the help of Robot.") ||
-            _rows.Controls.OfType<Button>().SingleOrDefault(c=>c.Tag is "CreatorLink") is not {} github)return false;
+            aboutButtons.SingleOrDefault(c=>c.Tag is "CreatorLink") is not {} github ||
+            aboutButtons.SingleOrDefault(c=>c.Tag is "SupportLink") is not {} coffee ||
+            github.Parent != coffee.Parent || github.Bounds.IntersectsWith(coffee.Bounds) ||
+            coffee.Right > coffee.Parent!.ClientSize.Width)return false;
         var previousOpen=OpenAboutLink;
-        string? clicked=null;
-        try{OpenAboutLink=address=>clicked=address;github.PerformClick();}
+        var clicked=new List<string>();
+        try{OpenAboutLink=address=>clicked.Add(address);github.PerformClick();coffee.PerformClick();}
         finally{OpenAboutLink=previousOpen;}
-        if(clicked!=CreatorGitHub)return false;
+        if(!clicked.SequenceEqual(new[]{CreatorGitHub,CreatorSupport}))return false;
         var full=_rows.Controls.OfType<CheckBox>().Single(c=>c.Text=="Show full website address");
         full.Checked=true;
         SelectCategory("General");

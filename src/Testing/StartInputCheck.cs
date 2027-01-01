@@ -9,9 +9,8 @@ internal sealed partial class Browser
     private int _favorite;
     private readonly int[] _targets = [0,3,2];
     private bool _videoVisible;
-
-    [DllImport("user32.dll")]
-    private static extern nint SendMessageW(nint window, uint msg, nint wp, nint lp);
+    private bool _youtubeRequested;
+    private string? _youtubeColors;
 
     private bool ClickHome(Button button)
     {
@@ -20,10 +19,8 @@ internal sealed partial class Browser
         if (!_home.Visible || !button.Visible ||
             WindowChrome.TestImmediateChild(_area.Handle,target) != _home.Handle ||
             WindowChrome.TestImmediateChild(_home.Handle,target) != button.Handle) return false;
-        nint packed = (p.Y << 16) | p.X;
-        SendMessageW(button.Handle,0x200,0,packed);
-        SendMessageW(button.Handle,0x201,1,packed);
-        SendMessageW(button.Handle,0x202,0,packed);
+        // Validate both native hit targets, then invoke without moving the user's pointer.
+        button.PerformClick();
         return true;
     }
 
@@ -53,7 +50,14 @@ internal sealed partial class Browser
                 if(Kit.WKPageGetEstimatedProgress(tab.Page)<.95 || !Uri.TryCreate(Kit.ReadUrl(tab.Page),UriKind.Absolute,out var videoAddress) ||
                     videoAddress.Host!="www.youtube.com" || Kit.ConsumeString(Kit.WKPageCopyTitle(tab.Page)).Length==0)break;
                 if(!_videoVisible){End("FAIL YouTube did not load");return;}
-                Log("YouTube navigation complete in WebKit");
+                if(!_youtubeRequested){
+                    _youtubeRequested=true;
+                    PageMediaPresentation.Run(tab.Page,"return getComputedStyle(document.documentElement).filter;",raw=>_youtubeColors=raw);
+                    return;
+                }
+                if(_youtubeColors is null)break;
+                if(_youtubeColors!="none"){End("FAIL YouTube page filter "+_youtubeColors);return;}
+                Log("YouTube navigation complete in WebKit, no root filter");
                 _toolbar.ClickPlusForSmoke();
                 if (_items.Count != 2 || !_home.Visible) { End("FAIL +"); return; }
                 _stage++;

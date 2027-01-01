@@ -69,6 +69,7 @@ internal sealed partial class Browser
         long now=Environment.TickCount64;
         if(now<_pageMemoryNext)return;
         _pageMemoryNext=now+10000;
+        TrySleepIdlePage(now);
         if(!PageMemory.Enabled || Application.OpenForms.OfType<Browser>().Count()!=1)return;
         var groups=_items.Where(t=>t.Page!=0 && !t.RendererStopped && !t.ShowsSharedStart)
             .Select(t=>(Tab:t,Sample:PageMemory.Read(t.Page))).Where(x=>x.Sample.HasValue)

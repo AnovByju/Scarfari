@@ -84,7 +84,7 @@ internal sealed partial class Browser
 
         internal BundleLoopback()
         {
-            _listener.Start();
+            LocalOriginPolicy.StartFixture(_listener, includeLocalhost:true);
             _port=((IPEndPoint)_listener.LocalEndpoint).Port;
             _=Listen(_cancel.Token);
         }

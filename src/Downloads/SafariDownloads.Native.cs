@@ -3,6 +3,10 @@ using System.Runtime.InteropServices;
 internal sealed partial class SafariDownloads
 {
     private const string Dll = "WebKit2.dll";
+    [DllImport(Dll,ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
+    private static extern int ScarfariRegisterDownload(Microsoft.Win32.SafeHandles.SafeFileHandle file, in Guid token);
+    [DllImport(Dll,ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
+    private static extern void ScarfariRevokeDownload(in Guid token);
     private IntPtr _context;
     private nint _callbackId;
     private static long s_nextCallback;
@@ -100,11 +104,22 @@ internal sealed partial class SafariDownloads
 
             row.Name = Path.GetFileName(path);
             row.Target = path;
-            row.Staging = Path.Combine(directory, $".scarfari-{Guid.NewGuid():N}.download");
+            row.DownloadToken = Guid.NewGuid();
+            var stagedFile = Path.Combine(directory, $".scarfari-{row.DownloadToken:D}.download");
+            try {
+                using(var handle = File.OpenHandle(stagedFile,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                    row.Staging = stagedFile;
+                    if(ScarfariRegisterDownload(handle,in row.DownloadToken)!=1)
+                        throw new IOException("Could not authorize the destination.");
+                }
+            } catch(Exception error) when(error is IOException or UnauthorizedAccessException) {
+                DeleteStage(row);
+                return IntPtr.Zero;
+            }
             row.Overwrite = replace;
             row.Tags = tags;
             var destination = Kit.WKStringCreateWithUTF8CString(row.Staging);
-            if (destination == IntPtr.Zero) return IntPtr.Zero;
+            if (destination == IntPtr.Zero) { DeleteStage(row); return IntPtr.Zero; }
             row.WasApproved = true;
             _rows.Add(row);
             while (_rows.Count > 100 && _rows[0].Result is not null) _rows.RemoveAt(0);
@@ -189,6 +204,10 @@ internal sealed partial class SafariDownloads
 
     private static void DeleteStage(DownloadRow row)
     {
+        if (row.DownloadToken!=Guid.Empty) {
+            ScarfariRevokeDownload(in row.DownloadToken);
+            row.DownloadToken=Guid.Empty;
+        }
         if (row.Staging is null) return;
         try { File.Delete(row.Staging); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

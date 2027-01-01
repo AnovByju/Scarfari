@@ -26,7 +26,7 @@ internal sealed class BlankTabCheck : IDisposable
     private readonly List<string> _result = [];
     internal BlankTabCheck()
     {
-        _server.Start();
+        LocalOriginPolicy.StartFixture(_server);
         Address = $"http://127.0.0.1:{((IPEndPoint)_server.LocalEndpoint).Port}/favorite";
         _ = Serve();
     }
@@ -62,6 +62,7 @@ internal sealed class BlankTabCheck : IDisposable
                 string html = _backgroundOnly ? "<!doctype html><title>Favorite fixture</title><body style='background:#fee8cc'><h1>Favorite fixture</h1></body>" : "<!doctype html><meta name='theme-color' content='#2468ac'><title>Favorite fixture</title><body style='background:#fee8cc'><h1>Favorite fixture</h1></body>";
                 if (EdgeColor is { } edge)
                     html = $"<!doctype html><meta name='theme-color' content='{(_chromeEdge=="light" ? "#162231" : "#fff5d8")}'><title>Favorite fixture</title><body style='margin:0;background:{(_chromeEdge=="light" ? "#111b28" : "#fafbfc")}'><nav style='height:44px;background:rgb({edge.R},{edge.G},{edge.B})'>Top bar fixture</nav><h1>Favorite fixture</h1></body>";
+                if(request?.Contains("?memory=")==true)html+="<div style='height:4000px'></div>";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {html.Length}\r\nConnection: close\r\n\r\n{html}")).ConfigureAwait(false);
                 if (request?.StartsWith("GET /favorite ") == true || request?.StartsWith("GET /favorite?tab=") == true) { _served = true; Interlocked.Increment(ref _requests); }
             }

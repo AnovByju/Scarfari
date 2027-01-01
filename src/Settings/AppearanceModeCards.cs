@@ -6,6 +6,7 @@ internal sealed class AppearanceModeCards : FlowLayoutPanel
     private readonly ModeCard[] _cards;
     private bool _setting;
     internal event EventHandler? ModeChanged;
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal string Mode
     {
         get => _cards.FirstOrDefault(c=>c.Checked)?.Mode ?? "Automatic";

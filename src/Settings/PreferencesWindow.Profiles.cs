@@ -1,5 +1,6 @@
 internal sealed partial class PreferencesWindow
 {
+    [System.ComponentModel.DesignerSerializationVisibilityAttribute(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Func<BrowserProfile,string?>? OpenBrowserProfile {get;set;}
 
     private void ConfigureProfilesFrame()
