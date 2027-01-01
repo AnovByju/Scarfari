@@ -1,0 +1,88 @@
+name: Independent native baseline validation
+on:
+  push:
+    branches: ['security/clean-rebuild']
+    paths:
+      - '.github/workflows/native-baseline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-native-review:
+    # Isolated hosted runner. Never use an existing Scarfari install or private MSI.
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify upstream build metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = Invoke-RestMethod 'https://build.webkit.org/api/v2/builders/1192/builds/26970'
+          if (@($build.builds).Count -ne 1 -or $build.builds[0].results -ne 0 -or !$build.builds[0].complete) {
+            throw 'Upstream Windows build metadata did not confirm success.'
+          }
+          $props = Invoke-RestMethod "https://build.webkit.org/api/v2/builds/$($build.builds[0].buildid)/properties"
+          $revision = '47c7a5771df7f7cb01f3a7b7b618600ae120544e'
+          if (($props | ConvertTo-Json -Depth 20) -notmatch $revision) {
+            throw 'Unable to establish expected upstream source revision.'
+          }
+          Write-Host "Verified upstream buildbot result and revision $revision."
+      - name: Require functioning antivirus
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $status = Get-MpComputerStatus
+          if (!$status.AntivirusEnabled -or !$status.RealTimeProtectionEnabled) {
+            throw 'Hosted runner does not provide active Defender; no payload will be staged here.'
+          }
+          Update-MpSignature
+          $status = Get-MpComputerStatus
+          if ($status.AntivirusSignatureAge -gt 1) { throw 'Defender definitions are not recent.' }
+          $status | Select AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion | Format-List
+      - name: Stage freshly obtained upstream baseline only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'webkit-upstream.zip'
+          $url = 'https://s3-us-west-2.amazonaws.com/archives.webkit.org/win-x86_64-release/330941@main.zip'
+          curl.exe --fail --silent --show-error --location --proto '=https' --max-time 600 --output $zip $url
+          if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $zip).Length -ne 499833347) { throw 'Unexpected upstream archive.' }
+          $hash = Get-FileHash -LiteralPath $zip -Algorithm SHA256
+          Write-Host "Archive SHA-256 (observed, not a publisher signature): $($hash.Hash)"
+          python Fetch-Engine.py $zip
+          if ($LASTEXITCODE) { throw 'Upstream runtime extraction failed.' }
+          Get-ChildItem runtime/engine -File | Select Name,Length | Format-Table -AutoSize
+      - name: Scan staged native dependencies and verify file integrity
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path 'runtime/engine').Path
+          $manifest = Get-Content 'runtime/engine-sha256.json' -Raw | ConvertFrom-Json
+          $scanStart = (Get-Date).AddMinutes(-10)
+          $platform = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1
+          $scanner = if ($platform) { Join-Path $platform.FullName 'MpCmdRun.exe' } else { Join-Path "$env:ProgramFiles\Windows Defender" 'MpCmdRun.exe' }
+          if (!(Test-Path -LiteralPath $scanner)) { throw 'Defender scanner unavailable.' }
+          & $scanner -Scan -ScanType 3 -File (Join-Path $env:RUNNER_TEMP 'webkit-upstream.zip')
+          if ($LASTEXITCODE -ne 0) { throw 'Archive scan did not pass.' }
+          & $scanner -Scan -ScanType 3 -File $root
+          if ($LASTEXITCODE -ne 0) { throw 'Native runtime scan did not pass.' }
+          $detections = @(Get-MpThreatDetection | Where-Object {$_.InitialDetectionTime -ge $scanStart})
+          if ($detections.Count) { throw 'Detection recorded during staging or scanning. Stop for independent analysis.' }
+          $files = @(Get-ChildItem -LiteralPath $root -File)
+          if ($files.Count -ne @($manifest.PSObject.Properties).Count) { throw 'Staged file inventory changed.' }
+          foreach ($property in $manifest.PSObject.Properties) {
+            $path = Join-Path $root $property.Name
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $property.Value) {
+              throw 'File changed or removed during scanning.'
+            }
+          }
+          Write-Host "Baseline native staging scan completed: $($files.Count) unchanged files; no recent detection reported."
+          Write-Host 'Not the patched W63 runtime. No claim of malware absence, security clearance, media equivalence, or permission to distribute.'
+      - name: Report limits
+        shell: pwsh
+        run: |
+          Write-Host 'No application execution, installer generation or artifact upload. Exact native patch reproduction, advisory/SBOM review, smoke testing, signing and MSI validation remain required.'
