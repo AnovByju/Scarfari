@@ -2,7 +2,7 @@ name: PR quality gates
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'security/clean-rebuild']
   workflow_dispatch:
   schedule:
     - cron: '30 20 * * 1'
@@ -33,11 +33,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Reproducible locked dependency restore
         shell: pwsh
-        run: dotnet restore Scarfari.csproj --locked-mode --source https://api.nuget.org/v3/index.json -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904
+        run: dotnet restore Scarfari.csproj -r win-x64 --locked-mode --source https://api.nuget.org/v3/index.json -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904
       - name: Managed software composition analysis
         shell: pwsh
         run: |
-          $json = dotnet list Scarfari.csproj package --vulnerable --include-transitive --source https://api.nuget.org/v3/index.json --format json
+          $json = dotnet list Scarfari.csproj package --no-restore --vulnerable --include-transitive --source https://api.nuget.org/v3/index.json --format json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $report = ($json -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
           if (!$report.projects -or !$report.sources) { throw 'Incomplete advisory audit' }
@@ -45,7 +45,7 @@ jobs:
           if ($vulnerable.Count) { throw "Known vulnerable managed packages: $($vulnerable.Count)" }
       - name: Fast SAST and release compile
         shell: pwsh
-        run: dotnet build Scarfari.csproj -c Release --no-restore --no-incremental -p:EnableNETAnalyzers=true -p:AnalysisModeSecurity=All -p:RunAnalyzersDuringBuild=true -warnaserror
+        run: dotnet build Scarfari.csproj -c Release -r win-x64 --no-restore --no-incremental -p:EnableNETAnalyzers=true -p:AnalysisModeSecurity=All -p:RunAnalyzersDuringBuild=true -warnaserror
       - name: Offline filter behavioral smoke
         shell: pwsh
         run: node Tests/YouTubeAdFilter.test.cjs
