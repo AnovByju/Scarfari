@@ -28,11 +28,30 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
-          mkdir "$RUNNER_TEMP/clam-db"
-          printf 'DatabaseDirectory %s\nDatabaseMirror database.clamav.net\n' "$RUNNER_TEMP/clam-db" > "$RUNNER_TEMP/freshclam.conf"
-          freshclam --config-file="$RUNNER_TEMP/freshclam.conf" --stdout
-          test -s "$RUNNER_TEMP/clam-db/daily.cvd" || test -s "$RUNNER_TEMP/clam-db/daily.cld"
-          clamscan --database="$RUNNER_TEMP/clam-db" --version
+          # Use the distro-maintained FreshClam configuration, not an ad-hoc file.
+          if systemctl is-active --quiet clamav-freshclam; then
+            for _ in $(seq 1 18); do
+              if test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld; then break; fi
+              sleep 10
+            done
+          else
+            sudo freshclam --stdout
+          fi
+          test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld
+          test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld
+          clamscan --database=/var/lib/clamav --version
+          python - <<'PY'
+          import datetime,email.utils,pathlib,subprocess
+          root=pathlib.Path('/var/lib/clamav')
+          db=next(p for p in (root/'daily.cvd',root/'daily.cld') if p.is_file())
+          info=subprocess.check_output(['sigtool','--info',str(db)],text=True)
+          print(info)
+          line=next(x for x in info.splitlines() if x.startswith('Build time:'))
+          stamp=email.utils.parsedate_to_datetime(line.split(':',1)[1].strip())
+          if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=datetime.timezone.utc)
+          age=datetime.datetime.now(datetime.timezone.utc)-stamp
+          assert datetime.timedelta(hours=-24)<age<datetime.timedelta(days=2), 'Signatures stale or clock unexpected'
+          PY
       - name: Obtain official upstream archive without running binaries
         shell: bash
         run: |
@@ -46,7 +65,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          clamscan --database="$RUNNER_TEMP/clam-db" --official-db-only=yes --recursive --infected --max-filesize=2000M --max-scansize=2000M --alert-exceeds-max=yes --alert-encrypted=yes --log="$RUNNER_TEMP/scan.log" runtime/engine
+          clamscan --database=/var/lib/clamav --official-db-only=yes --recursive --infected --max-filesize=2000M --max-scansize=2000M --alert-exceeds-max=yes --alert-encrypted=yes --log="$RUNNER_TEMP/scan.log" runtime/engine
           python - <<'PY'
           import hashlib,json,pathlib,re,os
           root=pathlib.Path('runtime/engine')
