@@ -28,8 +28,8 @@ Normal browsing, YouTube, and the custom media player use the Windows WebKit por
 
 ## Build
 Run from this directory on Windows x64 with the .NET 10 SDK (10.0.405):
-    dotnet restore Scarfari.csproj --locked-mode
-    dotnet build Scarfari.csproj -c Release --no-restore
+    dotnet restore Scarfari.csproj -r win-x64 --locked-mode
+    dotnet build Scarfari.csproj -c Release -r win-x64 --no-restore
 
 The managed source compiles without local WebKit binaries. To run the full app, stage a compatible engine and dependencies as described in ENGINE.md and engine-experiments/gstreamer-mse/README.md. The baseline upstream CI archive is not interchangeable with the patched native runtime used by local previews. Run.ps1 is the developer entry point. The MSI generator expects a prepared self-contained app/runtime payload, not the source folder alone.
 
