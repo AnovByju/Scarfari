@@ -1,35 +1,92 @@
-name: Windows build environment check
+name: Windows W63 managed build and Defender scan
 on:
   push:
     branches: ['security/w63-windows-preflight']
     paths: ['.github/workflows/w63-windows-preflight.yml']
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  inventory:
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [windows-2022, windows-2025, windows-2025-vs2026, windows-11-arm]
-    runs-on: ${{ matrix.image }}
-    timeout-minutes: 5
+  managed:
+    runs-on: windows-2022
+    timeout-minutes: 25
     steps:
-      - name: Report Windows capacity and Defender readiness only
+      - name: Require real-time protection on the disposable GitHub VM
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $hostInfo = Get-CimInstance Win32_ComputerSystem
-          $disk = Get-PSDrive -Name (Get-Item -LiteralPath $env:RUNNER_TEMP).PSDrive.Name
-          Write-Host ("Capacity arch={0} RAM_GiB={1} free_GiB={2}" -f $env:RUNNER_ARCH,
-            [Math]::Round($hostInfo.TotalPhysicalMemory/1GB,1), [Math]::Round($disk.Free/1GB,1))
-          if (!(Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) {
-            Write-Warning 'Microsoft Defender status command unavailable'
-            return
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Expected a disposable x64 VM' }
+          # Strengthen protection on this job's VM only. Never add exclusions.
+          $p = Get-MpPreference
+          if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath -Force }
+          if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension -Force }
+          if ($p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $p.ExclusionProcess -Force }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBehaviorMonitoring $false
+          if ((Get-MpComputerStatus).AntivirusSignatureAge -gt 0) { Update-MpSignature }
+          for ($i=0; $i -lt 30; $i++) {
+            $av = Get-MpComputerStatus
+            if ($av.RealTimeProtectionEnabled) { break }
+            Start-Sleep -Seconds 2
           }
+          $p = Get-MpPreference
+          $av | Format-List AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureAge,AntivirusSignatureVersion
+          if (!$av.AntivirusEnabled -or !$av.RealTimeProtectionEnabled -or $av.AntivirusSignatureAge -gt 1 -or
+              $p.ExclusionPath -or $p.ExclusionExtension -or $p.ExclusionProcess -or $p.DisableScriptScanning -or
+              $p.DisableArchiveScanning -or $p.DisableIOAVProtection) { throw 'Insufficient scan coverage' }
+          if (Get-MpThreatDetection) { throw 'Unexpected detections before build' }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 023461d1dd01053e3f1aed9ac59388e2899f6fc6
+          persist-credentials: false
+      - name: Build the self-contained production shell from pinned public source
+        shell: pwsh
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+          DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1'
+          DOTNET_MULTILEVEL_LOOKUP: '0'
+          NUGET_PACKAGES: ${{ runner.temp }}\fresh-packages
+          DOTNET_CLI_HOME: ${{ runner.temp }}\fresh-home
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (Test-Path -LiteralPath $env:NUGET_PACKAGES) { throw 'Expected empty package store' }
+          $env:DOTNET_ROOT = Join-Path $env:RUNNER_TEMP 'sdk'
+          $zip = Join-Path $env:RUNNER_TEMP 'sdk.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'managed-w63'
+          $hash = '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282'
+          Invoke-WebRequest 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA512).Hash -ne $hash) { throw 'SDK digest mismatch' }
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $env:DOTNET_ROOT)
+          $dotnet = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
+          if ((Get-AuthenticodeSignature $dotnet).Status -ne 'Valid') { throw 'Untrusted SDK' }
+          if ((& $dotnet --version) -ne '10.0.405') { throw 'Unexpected SDK' }
+          & $dotnet restore Scarfari.csproj -r win-x64 --locked-mode --no-http-cache --source https://api.nuget.org/v3/index.json -p:SelfContained=true -p:ScarfariProduction=true -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror
+          & $dotnet publish Scarfari.csproj --no-restore -c Release -r win-x64 --self-contained true -p:ScarfariProduction=true -o $dest
+          foreach ($n in 'Scarfari.exe','Scarfari.dll','coreclr.dll','Scarfari.runtimeconfig.json') {
+            if (!(Test-Path -LiteralPath (Join-Path $dest $n) -PathType Leaf)) { throw "Missing $n" }
+          }
+          Get-FileHash (Join-Path $dest 'Scarfari.dll') | Format-List Algorithm,Hash
+          Write-Host "Managed staging file count: $(@(Get-ChildItem $dest -Recurse -File).Count)"
+      - name: Scan managed output and require matching Defender completion
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP 'managed-w63'
+          $log = 'Microsoft-Windows-Windows Defender/Operational'
+          $last = (Get-WinEvent -LogName $log -MaxEvents 1).RecordId
+          Start-MpScan -ScanType CustomScan -ScanPath $dest
+          for ($i=0; $i -lt 60; $i++) {
+            $events = @(Get-WinEvent -FilterHashtable @{LogName=$log; Id=1000,1001,1002} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object RecordId -gt $last)
+            $start = $events | Where-Object { $_.Id -eq 1000 -and $_.ToXml().Contains($dest) } | Select-Object -First 1
+            if ($start) {
+              $id = (([xml]$start.ToXml()).Event.EventData.Data | Where-Object Name -eq 'Scan ID').InnerText
+              if ($id -and ($events | Where-Object { $_.Id -eq 1001 -and $_.ToXml().Contains($id) })) { break }
+            }
+            Start-Sleep -Seconds 2
+          }
+          if ($i -eq 60) { throw 'No matching scan completion recorded' }
           $av = Get-MpComputerStatus
-          Write-Host ("Defender enabled={0} realtime={1} service={2} signatureAgeDays={3}" -f
-            $av.AntivirusEnabled,$av.RealTimeProtectionEnabled,$av.AMServiceEnabled,$av.AntivirusSignatureAge)
-          if ($av.AntivirusEnabled -and $av.RealTimeProtectionEnabled) {
-            $prefs = Get-MpPreference
-            $paths = @($prefs.ExclusionPath | Where-Object { $_ })
-            Write-Host ("Defender configured path exclusion count={0}" -f $paths.Count)
-          }
+          $p = Get-MpPreference
+          if (!$av.RealTimeProtectionEnabled -or !$av.AntivirusEnabled -or $p.ExclusionPath -or $p.ExclusionProcess -or $p.ExclusionExtension) { throw 'Coverage changed' }
+          if (Get-MpThreatDetection) { throw 'Defender detection during job' }
+          Write-Host "Defender scan completed on the managed files only. Scan $id. No detections."
+          Write-Host 'No private engine, installer, release assets or launch tests in this job.'
