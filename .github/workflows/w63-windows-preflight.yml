@@ -1,0 +1,35 @@
+name: Windows build environment check
+on:
+  push:
+    branches: ['security/w63-windows-preflight']
+    paths: ['.github/workflows/w63-windows-preflight.yml']
+permissions: {}
+jobs:
+  inventory:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025, windows-2025-vs2026, windows-11-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 5
+    steps:
+      - name: Report Windows capacity and Defender readiness only
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hostInfo = Get-CimInstance Win32_ComputerSystem
+          $disk = Get-PSDrive -Name (Get-Item -LiteralPath $env:RUNNER_TEMP).PSDrive.Name
+          Write-Host ("Capacity arch={0} RAM_GiB={1} free_GiB={2}" -f $env:RUNNER_ARCH,
+            [Math]::Round($hostInfo.TotalPhysicalMemory/1GB,1), [Math]::Round($disk.Free/1GB,1))
+          if (!(Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) {
+            Write-Warning 'Microsoft Defender status command unavailable'
+            return
+          }
+          $av = Get-MpComputerStatus
+          Write-Host ("Defender enabled={0} realtime={1} service={2} signatureAgeDays={3}" -f
+            $av.AntivirusEnabled,$av.RealTimeProtectionEnabled,$av.AMServiceEnabled,$av.AntivirusSignatureAge)
+          if ($av.AntivirusEnabled -and $av.RealTimeProtectionEnabled) {
+            $prefs = Get-MpPreference
+            $paths = @($prefs.ExclusionPath | Where-Object { $_ })
+            Write-Host ("Defender configured path exclusion count={0}" -f $paths.Count)
+          }
