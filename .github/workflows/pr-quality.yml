@@ -46,6 +46,9 @@ jobs:
       - name: Fast SAST and release compile
         shell: pwsh
         run: dotnet build Scarfari.csproj -c Release -r win-x64 --no-restore --no-incremental -p:EnableNETAnalyzers=true -p:AnalysisModeSecurity=All -p:RunAnalyzersDuringBuild=true -warnaserror
+      - name: Installer file selection with empty fixtures
+        shell: pwsh
+        run: ./Tests/Test-InstallerFileSelection.ps1
       - name: Offline filter behavioral smoke
         shell: pwsh
         run: node Tests/YouTubeAdFilter.test.cjs

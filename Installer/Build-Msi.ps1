@@ -22,7 +22,7 @@ if($stable){
   $candidate=Split-Path -Parent $Payload
   & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '../Tests/Verify-ReleaseReadiness.ps1') -Candidate $candidate -GStreamerRuntime $GStreamerRuntime
   if($LASTEXITCODE -ne 0){throw 'Release readiness verification failed; no stable package created.'}
-  foreach($name in @('Scarfari.exe','Scarfari.dll','WebKit2.dll','WebKitWebProcess.exe','JavaScriptCore.dll')){
+  foreach($name in @('Scarfari.exe','Scarfari.dll','WebKit2.dll','WebKitWebProcess.exe','JavaScriptCore.dll','libEGL.dll','libGLESv2.dll','WebKitNetworkProcess.exe','WebKitGPUProcess.exe','ScarfariAdGuardBundle.dll')){
     $sig=Get-AuthenticodeSignature -LiteralPath (Join-Path $Payload $name)
     if($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -ne $ExpectedSignerThumbprint){throw "Stable file missing expected valid timestamped signature: $name"}
   }
@@ -41,6 +41,26 @@ function Esc([string]$s){[Security.SecurityElement]::Escape($s)}
 $refs=[Collections.Generic.List[string]]::new()
 $xml=[Text.StringBuilder]::new()
 function Line([string]$s){[void]$xml.AppendLine($s)}
+# W63 uses native GStreamer. Leave its SDK shell, Python bindings and
+# validation harness out of the browser. Paths are relative to the app root.
+$developmentPaths = @(
+  '/gst/bin/gst-shell'
+  '/gst/share/gstreamer/gst-env'
+  '/gst/bin/gst-validate-launcher'
+  '/gst/bin/gst-validate-1.0.exe'
+  '/gst/bin/gst-validate-media-check-1.0.exe'
+  '/gst/bin/gst-validate-rtsp-server-1.0.exe'
+  '/gst/bin/gst-validate-transcoding-1.0.exe'
+  '/gst/lib/gst-validate-launcher'
+  '/gst/lib/site-packages'
+  '/gst/share/gstreamer-1.0/validate'
+)
+function Test-DevelopmentPath([string]$relativePath){
+  if($relativePath -notin $developmentPaths){return $false}
+  # Never silently change a candidate after its signed contents were checked.
+  if($stable){throw "Remove development files before verifying the stable candidate: $relativePath"}
+  return $true
+}
 function DirectoryContents([string]$path,[string]$rel,[string]$id){
   $component="C_"+(Id $rel)
   $refs.Add($component)
@@ -49,6 +69,7 @@ function DirectoryContents([string]$path,[string]$rel,[string]$id){
   Line "<RegistryValue Root='HKCU' Key='Software\Scarfari\InstallerComponents' Name='$component' Type='integer' Value='1' KeyPath='yes'/>"
   foreach($f in Get-ChildItem -LiteralPath $path -File -Force|Sort-Object Name){
     if($f.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse point in payload'}
+    if(Test-DevelopmentPath ($rel+'/'+$f.Name)){continue}
     $fid=if($rel -eq '' -and $f.Name -eq 'Scarfari.exe'){'ScarfariExe'}else{'F_'+(Id ($rel+'/'+$f.Name))}
     Line "<File Id='$fid' Source='$(Esc $f.FullName)'/>"
   }
@@ -56,7 +77,9 @@ function DirectoryContents([string]$path,[string]$rel,[string]$id){
   Line '</Component>'
   foreach($d in Get-ChildItem -LiteralPath $path -Directory -Force|Sort-Object Name){
     if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse point in payload'}
-    $child=$rel+'/'+$d.Name;$did='D_'+(Id $child)
+    $child=$rel+'/'+$d.Name
+    if(Test-DevelopmentPath $child){continue}
+    $did='D_'+(Id $child)
     Line "<Directory Id='$did' Name='$(Esc $d.Name)'>";DirectoryContents $d.FullName $child $did;Line '</Directory>'
   }
 }
