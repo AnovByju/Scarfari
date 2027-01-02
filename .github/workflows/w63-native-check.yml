@@ -62,8 +62,10 @@ jobs:
           $check = (Invoke-WebRequest 'https://github.com/nirbheek.gpg').Content
           if ($check -is [byte[]]) { $check = [Text.Encoding]::UTF8.GetString($check) }
           if ($check -notmatch 'EFE43A1C560FDD64') { throw 'Maintainer account key reference changed' }
-          & $gpg --no-options --homedir $keyring --batch --import $pub
-          $verification = & $gpg --no-options --homedir $keyring --batch --no-auto-key-retrieve --status-fd 1 --verify $asc $kit
+          Push-Location $base
+          & $gpg --no-options --homedir ./keyring --batch --import ./maintainer.asc
+          $verification = & $gpg --no-options --homedir ./keyring --batch --no-auto-key-retrieve --status-fd 1 --verify ./sdk.asc ./gstreamer.exe
+          Pop-Location
           if (!($verification -match "^\[GNUPG:\] VALIDSIG $fingerprint ") -or ($verification -match 'REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG')) { throw 'Invalid SDK detached signature' }
           Write-Host 'GStreamer installer SHA-256 and pinned OpenPGP signature verified'
           $setup = Start-Process -FilePath $kit -ArgumentList @('/portable=1','/CURRENTUSER','/TYPE=devel','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $prefix + '"')) -PassThru -Wait -WindowStyle Hidden
@@ -80,7 +82,8 @@ jobs:
           $module = Join-Path $base 'Source/cmake'
           New-Item -ItemType Directory -Path $module | Out-Null
           $src = 'engine-experiments/gstreamer-mse'
-          git -C $base apply --include=Source/cmake/ScarfariWinGStreamerSDK.cmake (Resolve-Path "$src/03-wire-opt-in-msvc-sdk.patch").Path
+          $patch = (Resolve-Path "$src/03-wire-opt-in-msvc-sdk.patch").Path
+          git -C $base apply --include=Source/cmake/ScarfariWinGStreamerSDK.cmake $patch
           $file = Join-Path $module 'ScarfariWinGStreamerSDK.cmake'
           $lf = [IO.File]::ReadAllText($file).Replace([string][char]13,'')
           [IO.File]::WriteAllText($file,$lf)
