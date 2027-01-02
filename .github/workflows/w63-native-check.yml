@@ -50,10 +50,22 @@ jobs:
           $expected = '7c43ad886d746267f818e84aeaddafca1f7d41099a35ef0762b7bef181d3df11'
           curl.exe --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 600 --retry 2 --output $kit $url
           if ((Get-FileHash $kit).Hash -ne $expected) { throw 'SDK hash mismatch' }
-          $signature = Get-AuthenticodeSignature $kit
-          $signature | Format-List Status,StatusMessage
-          $signature.SignerCertificate.Subject
-          if ($signature.Status -ne 'Valid') { throw 'SDK publisher verification failed' }
+          $fingerprint = '11D6AD3CFDA817993C0CC0C2EFE43A1C560FDD64'
+          $gpg = Join-Path $env:ProgramFiles 'Git\usr\bin\gpg.exe'
+          if (!(Test-Path $gpg)) { $gpg = (Get-Command gpg.exe).Source }
+          $keyring = Join-Path $base 'keyring'
+          New-Item -ItemType Directory -Path $keyring | Out-Null
+          $pub = Join-Path $base 'maintainer.asc'
+          $asc = Join-Path $base 'sdk.asc'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 --retry 2 --output $asc "$url.asc"
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 --retry 2 --output $pub "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fingerprint"
+          $check = (Invoke-WebRequest 'https://github.com/nirbheek.gpg').Content
+          if ($check -is [byte[]]) { $check = [Text.Encoding]::UTF8.GetString($check) }
+          if ($check -notmatch 'EFE43A1C560FDD64') { throw 'Maintainer account key reference changed' }
+          & $gpg --no-options --homedir $keyring --batch --import $pub
+          $verification = & $gpg --no-options --homedir $keyring --batch --no-auto-key-retrieve --status-fd 1 --verify $asc $kit
+          if (!($verification -match "^\[GNUPG:\] VALIDSIG $fingerprint ") -or ($verification -match 'REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG')) { throw 'Invalid SDK detached signature' }
+          Write-Host 'GStreamer installer SHA-256 and pinned OpenPGP signature verified'
           $setup = Start-Process -FilePath $kit -ArgumentList @('/portable=1','/CURRENTUSER','/TYPE=devel','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $prefix + '"')) -PassThru -Wait -WindowStyle Hidden
           if ($setup.ExitCode -ne 0) { throw "SDK setup failed $($setup.ExitCode)" }
           $version = Get-Content (Join-Path $prefix 'include/gstreamer-1.0/gst/gstversion.h') -Raw
