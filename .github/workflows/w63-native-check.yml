@@ -1,0 +1,86 @@
+name: W63 native GStreamer SDK verification
+on:
+  push:
+    branches: ['security/w63-native-check']
+    paths: ['.github/workflows/w63-native-check.yml']
+permissions:
+  contents: read
+jobs:
+  managed:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Require real-time protection on the disposable GitHub VM
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Expected a disposable x64 VM' }
+          # Strengthen protection on this job's VM only. Never add exclusions.
+          $p = Get-MpPreference
+          if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath -Force }
+          if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension -Force }
+          if ($p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $p.ExclusionProcess -Force }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBehaviorMonitoring $false
+          if ((Get-MpComputerStatus).AntivirusSignatureAge -gt 0) { Update-MpSignature }
+          for ($i=0; $i -lt 30; $i++) {
+            $av = Get-MpComputerStatus
+            if ($av.RealTimeProtectionEnabled) { break }
+            Start-Sleep -Seconds 2
+          }
+          $p = Get-MpPreference
+          $av | Format-List AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureAge,AntivirusSignatureVersion
+          if (!$av.AntivirusEnabled -or !$av.RealTimeProtectionEnabled -or $av.AntivirusSignatureAge -gt 1 -or
+              $p.ExclusionPath -or $p.ExclusionExtension -or $p.ExclusionProcess -or $p.DisableScriptScanning -or
+              $p.DisableArchiveScanning -or $p.DisableIOAVProtection) { throw 'Insufficient scan coverage' }
+          if (Get-MpThreatDetection) { throw 'Unexpected detections before build' }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 023461d1dd01053e3f1aed9ac59388e2899f6fc6
+          persist-credentials: false
+      - name: Verify GStreamer 1.28.10, compile and run the W63 link test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = Join-Path $env:RUNNER_TEMP 'w63-native'
+          New-Item -ItemType Directory -Path $base | Out-Null
+          $kit = Join-Path $base 'gstreamer.exe'
+          $prefix = Join-Path $base 'sdk'
+          $url = 'https://gstreamer.freedesktop.org/data/pkg/windows/1.28.10/msvc/gstreamer-1.0-msvc-x86_64-1.28.10.exe'
+          $expected = '7c43ad886d746267f818e84aeaddafca1f7d41099a35ef0762b7bef181d3df11'
+          curl.exe --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 600 --retry 2 --output $kit $url
+          if ((Get-FileHash $kit).Hash -ne $expected) { throw 'SDK hash mismatch' }
+          $signature = Get-AuthenticodeSignature $kit
+          $signature | Format-List Status,StatusMessage
+          $signature.SignerCertificate.Subject
+          if ($signature.Status -ne 'Valid') { throw 'SDK publisher verification failed' }
+          $setup = Start-Process -FilePath $kit -ArgumentList @('/portable=1','/CURRENTUSER','/TYPE=devel','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $prefix + '"')) -PassThru -Wait -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "SDK setup failed $($setup.ExitCode)" }
+          $version = Get-Content (Join-Path $prefix 'include/gstreamer-1.0/gst/gstversion.h') -Raw
+          foreach ($v in @{MAJOR=1;MINOR=28;MICRO=10}.GetEnumerator()) {
+              if ($version -notmatch ("(?m)^#define\s+GST_VERSION_"+$v.Key+"\s+\(?"+$v.Value+"\b")) { throw "SDK version mismatch $($v.Key)" }
+          }
+          Write-Host 'GStreamer SDK 1.28.10 headers verified'
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $module = Join-Path $base 'Source/cmake'
+          New-Item -ItemType Directory -Path $module | Out-Null
+          $src = 'engine-experiments/gstreamer-mse'
+          git -C $base apply --include=Source/cmake/ScarfariWinGStreamerSDK.cmake (Resolve-Path "$src/03-wire-opt-in-msvc-sdk.patch").Path
+          $file = Join-Path $module 'ScarfariWinGStreamerSDK.cmake'
+          $lf = [IO.File]::ReadAllText($file).Replace([string][char]13,'')
+          [IO.File]::WriteAllText($file,$lf)
+          if ((Get-FileHash $file).Hash -ne '446b37167551579a2914c0befe2aaadd9cf1f99cca8efbb80f51959d20f44341') { throw 'GStreamer CMake module mismatch' }
+          cmake -S "$src/sdk-probe" -B "$base/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang-cl "-DSCARFARI_WEBKIT_SOURCE=$base" "-DSCARFARI_GSTREAMER_SDK=$prefix"
+          cmake --build "$base/build" --verbose
+          $env:PATH = "$prefix\bin;$env:PATH"
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$prefix\lib\gstreamer-1.0"
+          $env:GST_REGISTRY_1_0 = "$base\test-registry.bin"
+          & "$base\build\ScarfariWinGStreamerLinkProbe.exe"
+          Write-Host 'W63 x64 SDK compile, link and appsrc initialization passed'
+      - name: Confirm uninterrupted protection and no detections
+        shell: powershell
+        run: |
+          if (!(Get-MpComputerStatus).RealTimeProtectionEnabled -or (Get-MpThreatDetection)) { throw 'Defender verification failed' }
